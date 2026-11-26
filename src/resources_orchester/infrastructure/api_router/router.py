@@ -42,7 +42,6 @@ async def create_message_resource_endpoint(
     Flujo: DTO (HTTP) -> Service Layer (Caso de Uso) -> Domain Model.
     """
     try:
-        logger.error("************************control logging info")
         created_resource = await service.create_message_resource(payload_message)
         return created_resource
 
