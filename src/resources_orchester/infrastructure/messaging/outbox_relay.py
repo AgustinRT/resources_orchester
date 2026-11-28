@@ -1,7 +1,7 @@
 import asyncio
 import contextlib
 import logging
-from typing import Tuple
+from typing import Callable, Optional, Tuple
 
 from resources_orchester.application.ports.outbound.resource_event_publisher_port_out import ResourceEventPublisherPortOut
 from resources_orchester.domain.events.resource_updated_event import ResourceUpdatedEvent
@@ -27,10 +27,19 @@ class OutboxRelay:
       marked as published, the event is sent again; consumers must be idempotent.
     * Runs as one background task (``run``): it wakes up on ``notify()`` (called after each
       commit by the unit of work) and, as a fallback, every ``outbox_poll_interval_seconds``.
+    * ``database_available`` (optional, from the dependency monitor): while it returns False the
+      cycles are skipped quietly instead of failing (and logging) every poll; they resume when
+      the database is back. Kafka being down is NOT a reason to pause: events stay pending.
+      ``on_cycle_failure`` (optional) is called when a cycle fails, so the monitor re-checks the
+      database at once and the relay pauses after the first failure, not at the next scheduled check.
     """
 
-    def __init__(self, database: DatabaseManager, publisher: ResourceEventPublisherPortOut, settings: KafkaSettings):
+    def __init__(self, database: DatabaseManager, publisher: ResourceEventPublisherPortOut, settings: KafkaSettings,
+                 database_available: Optional[Callable[[], bool]] = None,
+                 on_cycle_failure: Optional[Callable[[], None]] = None):
         self._database = database
+        self._database_available = database_available
+        self._on_cycle_failure = on_cycle_failure
         self._publisher = publisher
         self._poll_interval = settings.outbox_poll_interval_seconds
         self._batch_size = settings.outbox_batch_size
@@ -45,11 +54,15 @@ class OutboxRelay:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake_up.wait(), timeout=self._poll_interval)
             self._wake_up.clear()
+            if self._database_available is not None and not self._database_available():
+                continue
             try:
                 await self.relay_pending()
             except Exception:
                 # e.g. database unreachable: keep the relay alive and retry on the next cycle
                 logger.exception("Outbox relay cycle failed; retrying in %.1fs", self._poll_interval)
+                if self._on_cycle_failure is not None:
+                    self._on_cycle_failure()
 
     async def relay_pending(self) -> int:
         """Publishes every pending event it can. Returns how many were published."""

@@ -25,25 +25,42 @@ DATABASE_ENV_FILE = PROJECT_ROOT / ".env"
 KAFKA_ENV_FILE = _PACKAGE_DIR / "infrastructure" / "messaging" / ".env.messaging.dev"
 API_ENV_FILE = _PACKAGE_DIR / "infrastructure" / "api_router" / ".env.api"
 EMBEDDING_ENV_FILE = _PACKAGE_DIR / "infrastructure" / "persistence" / "embeddings" / ".env.embedding"
+PENDING_RESOURCES_DEFAULT_DIR = _PACKAGE_DIR.parent / "temp_resource" / "persist_pending"   # src/temp_resource/persist_pending
 
 
 class DatabaseSettings(BaseSettings):
-    """PostgreSQL connection and pool. Env vars: POSTGRES_* (port also accepts legacy PORT)."""
+    """
+    PostgreSQL connection and pool. Env vars: POSTGRES_* (port also accepts legacy PORT).
+
+    ``user``, ``password`` and ``db`` are optional so the service can start without a database
+    (e.g. a sandbox without ``.env``): it then runs in degraded mode and reports PostgreSQL as
+    "not configured" (see bootstrap/dependency_monitor.py).
+    """
     model_config = SettingsConfigDict(env_prefix="POSTGRES_", env_file=DATABASE_ENV_FILE,
                                       extra="ignore", populate_by_name=True)
 
     host: str = "localhost"
     port: int = Field(5432, validation_alias=AliasChoices("POSTGRES_PORT", "PORT"))
-    user: str
-    password: SecretStr
-    db: str
+    user: Optional[str] = None
+    password: Optional[SecretStr] = None
+    db: Optional[str] = None
     pool_size: int = Field(5, ge=1)
     max_overflow: int = Field(10, ge=0)
     pool_timeout_seconds: float = Field(30.0, gt=0)
     pool_pre_ping: bool = True
+    connect_timeout_seconds: int = Field(5, ge=1)   # libpq default is "wait forever"
+
+    def missing_settings(self) -> List[str]:
+        """Env vars that must be set before a connection can be attempted ([] = configured)."""
+        return [f"POSTGRES_{name.upper()}" for name in ("user", "password", "db") if getattr(self, name) is None]
+
+    @property
+    def is_configured(self) -> bool:
+        return not self.missing_settings()
 
     def sqlalchemy_url(self) -> URL:
-        return URL.create("postgresql+psycopg", username=self.user, password=self.password.get_secret_value(),
+        return URL.create("postgresql+psycopg", username=self.user,
+                          password=self.password.get_secret_value() if self.password is not None else None,
                           host=self.host, port=self.port, database=self.db)
 
 
@@ -121,6 +138,32 @@ class ResourceAccessSettings(BaseSettings):
     min_similarity: float = Field(0.75, ge=0.0, le=1.0)   # minimum cosine similarity (0.75 = 75 %)
 
 
+class HealthSettings(BaseSettings):
+    """
+    Availability checks of PostgreSQL and Kafka (bootstrap/dependency_monitor.py).
+    Env vars: HEALTH_CHECK_TIMEOUT_SECONDS, HEALTH_RECHECK_INTERVAL_SECONDS.
+    """
+    model_config = SettingsConfigDict(env_prefix="HEALTH_", extra="ignore")
+
+    check_timeout_seconds: float = Field(5.0, gt=0)       # max time of one check (also bounds startup)
+    recheck_interval_seconds: float = Field(10.0, gt=0)   # how often the checks are repeated in background
+
+
+class PendingResourceSettings(BaseSettings):
+    """
+    Alternative persistence used while PostgreSQL is unavailable (infrastructure/persistence/pending).
+    Env var: PENDING_RESOURCES_DIR (a relative path is taken from the project root, never from the CWD).
+    """
+    model_config = SettingsConfigDict(env_prefix="PENDING_RESOURCES_", extra="ignore")
+
+    dir: Path = PENDING_RESOURCES_DEFAULT_DIR
+
+    @field_validator("dir", mode="after")
+    @classmethod
+    def _relative_to_the_project(cls, value: Path) -> Path:
+        return value if value.is_absolute() else PROJECT_ROOT / value
+
+
 class Settings(BaseModel):
     """Aggregate handed to the composition root (create_app / lifespan / providers)."""
     database: DatabaseSettings
@@ -128,9 +171,12 @@ class Settings(BaseModel):
     api: ApiSettings
     embedding: EmbeddingSettings
     resource_access: ResourceAccessSettings
+    health: HealthSettings = Field(default_factory=HealthSettings)
+    pending_resources: PendingResourceSettings = Field(default_factory=PendingResourceSettings)
 
 
 def load_settings() -> Settings:
     """Reads every settings group from its sources. Called once per application instance."""
     return Settings(database=DatabaseSettings(), kafka=KafkaSettings(), api=ApiSettings(),
-                    embedding=EmbeddingSettings(), resource_access=ResourceAccessSettings())
+                    embedding=EmbeddingSettings(), resource_access=ResourceAccessSettings(),
+                    health=HealthSettings(), pending_resources=PendingResourceSettings())

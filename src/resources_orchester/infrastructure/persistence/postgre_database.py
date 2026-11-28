@@ -1,8 +1,10 @@
 import contextlib
 from typing import AsyncGenerator
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
+from resources_orchester.domain.exception.infrastructure_exceptions import PersistenceException
 from resources_orchester.infrastructure.bootstrap.settings import DatabaseSettings
 
 
@@ -19,12 +21,14 @@ class DatabaseManager:
     """
 
     def __init__(self, settings: DatabaseSettings):
+        self._missing_settings = settings.missing_settings()
         self._engine: AsyncEngine = create_async_engine(
             settings.sqlalchemy_url(),
             pool_size=settings.pool_size,
             max_overflow=settings.max_overflow,
             pool_timeout=settings.pool_timeout_seconds,
             pool_pre_ping=settings.pool_pre_ping,
+            connect_args={"connect_timeout": settings.connect_timeout_seconds},
         )
         self._session_factory = async_sessionmaker(
             bind=self._engine,
@@ -61,6 +65,16 @@ class DatabaseManager:
             yield session
         finally:
             await session.close()
+
+    async def ping(self) -> None:
+        """
+        Availability check (used by the dependency monitor): runs ``SELECT 1`` on a pooled
+        connection. Raises if the database is not configured or cannot be reached.
+        """
+        if self._missing_settings:
+            raise PersistenceException(f"PostgreSQL not configured: set {', '.join(self._missing_settings)}")
+        async with self._engine.connect() as connection:
+            await connection.execute(text("SELECT 1"))
 
     async def dispose(self) -> None:
         """Closes every pooled connection. Called once, on application shutdown."""

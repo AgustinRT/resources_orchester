@@ -48,6 +48,37 @@ from test.infraestructure.postgres_container_tester import (
 )
 
 
+# --- Docker / Testcontainers classification ----------------------------------------------
+#
+# Every test is tagged at collection time (nothing to remember when writing a new test):
+#   * ``testcontainers``     - it needs Docker: it depends (directly or through other fixtures)
+#                              on a container fixture below.
+#   * ``no_test_container``  - it runs anywhere, without Docker.
+# Usage:
+#   uv run pytest test/                              -> every test
+#   uv run pytest -k "test_container" test/          -> only the tests that run without Docker
+#                                                       (-k matches marker names as substrings)
+#   uv run pytest -m "not testcontainers" test/      -> same, with an explicit marker expression
+#   uv run pytest -m testcontainers test/            -> only the Docker tests
+
+CONTAINER_FIXTURES = frozenset({"postgres_container", "kafka_container"})
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "testcontainers: needs Docker (PostgreSQL/Kafka Testcontainers). Added automatically.")
+    config.addinivalue_line("markers", "no_test_container: runs without Docker. Added automatically; "
+                                       "select with -k \"test_container\" or -m \"not testcontainers\".")
+
+
+@pytest.hookimpl(tryfirst=True)   # before -k / -m deselect, so they see the markers
+def pytest_collection_modifyitems(config, items):
+    for item in items:
+        if CONTAINER_FIXTURES.intersection(item.fixturenames):   # fixturenames = full dependency closure
+            item.add_marker(pytest.mark.testcontainers)
+        else:
+            item.add_marker(pytest.mark.no_test_container)
+
+
 # --- PostgreSQL -------------------------------------------------------------------------
 
 @pytest_asyncio.fixture(scope="session")

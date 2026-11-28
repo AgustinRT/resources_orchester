@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 from contextlib import AbstractAsyncContextManager
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable, Optional
 
 from aiokafka import AIOKafkaConsumer
 from aiokafka.errors import KafkaError
@@ -44,12 +44,18 @@ class KafkaUpdateConsumerService:
     handed to the ApplyResourceUpdate use case (ApplyResourceUpdatePortIn), obtained from the
     composition root with its own session / unit of work per message. Messages that are invalid
     or cannot be applied are logged and skipped: they never stop the consumer.
+
+    ``wait_until_database_available`` (optional, from the dependency monitor) is awaited before
+    each message: while the database is down the message is held (not applied and lost) and the
+    consumer stays connected, so the updates received meanwhile are applied when it is back.
     """
 
-    def __init__(self, settings: KafkaSettings, apply_update_factory: ApplyResourceUpdateFactory):
+    def __init__(self, settings: KafkaSettings, apply_update_factory: ApplyResourceUpdateFactory,
+                 wait_until_database_available: Optional[Callable[[], Awaitable[None]]] = None):
         self._settings = settings
         self._topics_consumer = list(settings.consumer_topics)
         self._apply_update_factory = apply_update_factory
+        self._wait_until_database_available = wait_until_database_available
 
     def _build_consumer(self) -> AIOKafkaConsumer:
         return AIOKafkaConsumer(*self._topics_consumer,
@@ -72,6 +78,8 @@ class KafkaUpdateConsumerService:
             logger.info("Kafka consumer listening on %s", ", ".join(self._topics_consumer))
             try:
                 async for message in consumer:
+                    if self._wait_until_database_available is not None:
+                        await self._wait_until_database_available()
                     await self.process_message(message)
             except KafkaError as error:
                 logger.warning("Kafka consumer error (%s); reconnecting in %.1fs", error, backoff)

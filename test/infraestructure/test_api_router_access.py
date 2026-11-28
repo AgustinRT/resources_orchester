@@ -303,6 +303,7 @@ async def real_wiring(app: FastAPI, session_connect) -> AsyncGenerator[FakeEmbed
         yield session_connect
 
     app.dependency_overrides[get_db_session] = _test_session
+    app.dependency_overrides[dependencies.get_database_available] = lambda: True   # no lifespan: no monitor
     app.dependency_overrides[get_unit_of_work] = lambda: SqlAlchemyUnitOfWork(session_connect)  # no outbox relay without lifespan
     app.dependency_overrides[get_embedding_client] = lambda: embeddings
     yield embeddings

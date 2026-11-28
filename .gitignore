@@ -19,3 +19,5 @@ analisis.md
 dependencies.md
 improves.md
 review.md
+# Resources kept by the alternative persistence while the database is unavailable (runtime data)
+src/temp_resource/persist_pending/*/

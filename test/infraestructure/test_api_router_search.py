@@ -124,6 +124,7 @@ async def real_wiring(app: FastAPI, session_connect) -> AsyncGenerator[None]:
         yield session_connect
 
     app.dependency_overrides[get_db_session] = _test_session
+    app.dependency_overrides[dependencies.get_database_available] = lambda: True   # no lifespan: no monitor
     yield
 
 

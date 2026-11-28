@@ -5,6 +5,7 @@ dotenv files located relative to the package, never relative to the working dire
 import os
 
 import pytest
+from dotenv import dotenv_values
 from pydantic import ValidationError
 
 from resources_orchester.infrastructure.bootstrap.settings import (
@@ -12,6 +13,7 @@ from resources_orchester.infrastructure.bootstrap.settings import (
     DATABASE_ENV_FILE,
     EMBEDDING_ENV_FILE,
     KAFKA_ENV_FILE,
+    PROJECT_ROOT,
     ApiSettings,
     DatabaseSettings,
     EmbeddingSettings,
@@ -32,16 +34,24 @@ def isolated_environment(monkeypatch):
 
 
 def test_env_files_exist_next_to_the_code():
-    assert DATABASE_ENV_FILE.is_file() and KAFKA_ENV_FILE.is_file() and API_ENV_FILE.is_file()
-    assert EMBEDDING_ENV_FILE.is_file()
+    assert KAFKA_ENV_FILE.is_file() and API_ENV_FILE.is_file() and EMBEDDING_ENV_FILE.is_file()
+    # The database .env holds credentials: it is local (not committed) and optional (without it the service
+    # starts in degraded mode), so only its location is fixed: the project root, next to docker-compose.yaml.
+    assert DATABASE_ENV_FILE == PROJECT_ROOT / ".env"
+    assert (PROJECT_ROOT / "pyproject.toml").is_file() and (PROJECT_ROOT / "docker-compose.yaml").is_file()
 
 
 def test_settings_do_not_depend_on_the_working_directory(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)  # the old code located its config with rglob() from the CWD
+    # the old code located its config with rglob() from the CWD: a .env in the CWD must be ignored
+    (tmp_path / ".env").write_text("POSTGRES_USER=decoy\nPOSTGRES_DB=decoy\n")
+    monkeypatch.chdir(tmp_path)
 
     settings = load_settings()
 
-    assert (settings.database.user, settings.database.db) == ("admin", "resourcesdb")
+    assert "decoy" not in (settings.database.user, settings.database.db)
+    if DATABASE_ENV_FILE.is_file():   # a developer's local .env (optional): its values are the ones read
+        expected = dotenv_values(DATABASE_ENV_FILE)
+        assert (settings.database.user, settings.database.db) == (expected.get("POSTGRES_USER"), expected.get("POSTGRES_DB"))
     assert settings.kafka.producer_topics == ["update", "delete", "create"]
     assert settings.kafka.consumer_topics == ["report"]
     assert settings.api.search_resource == "/search"
@@ -100,7 +110,8 @@ def test_api_settings_defaults_match_env_file():
 
 
 def test_embedding_settings_default_to_voyage_without_a_committed_key():
-    settings = EmbeddingSettings()
+    # code defaults, without the committed .env.embedding (it holds the developer's current choice, e.g. Ollama)
+    settings = EmbeddingSettings(_env_file=None)
 
     assert (settings.provider, settings.model, settings.base_url, settings.timeout_seconds) == ("voyage", "voyage-3.5", None, 30)
     assert settings.api_key is None  # the key never lives in the dotenv file
@@ -155,3 +166,36 @@ def test_invalid_resource_access_search_values_are_rejected(monkeypatch, name, v
     monkeypatch.setenv(name, value)
     with pytest.raises(ValidationError):
         ResourceAccessSettings()
+
+
+def test_database_credentials_are_optional_so_the_service_can_start_without_a_database():
+    """No .env and no POSTGRES_* variables (e.g. a sandbox): settings load, PostgreSQL is reported as not configured."""
+    settings = DatabaseSettings(_env_file=None)
+
+    assert not settings.is_configured
+    assert settings.missing_settings() == ["POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"]
+    assert DatabaseSettings(_env_file=None, user="u", password="p", db="d").is_configured
+
+
+@pytest.mark.asyncio
+async def test_ping_of_a_not_configured_database_fails_without_connecting():
+    from resources_orchester.domain.exception.infrastructure_exceptions import PersistenceException
+    from resources_orchester.infrastructure.persistence.postgre_database import DatabaseManager
+
+    database = DatabaseManager(DatabaseSettings(_env_file=None, user="u", db="d"))   # no password
+    try:
+        with pytest.raises(PersistenceException, match="POSTGRES_PASSWORD"):
+            await database.ping()
+        assert database.engine.pool.checkedin() == 0 and database.engine.pool.checkedout() == 0
+    finally:
+        await database.dispose()
+
+
+def test_health_check_values_are_configurable(monkeypatch):
+    from resources_orchester.infrastructure.bootstrap.settings import HealthSettings
+
+    monkeypatch.setenv("HEALTH_CHECK_TIMEOUT_SECONDS", "2.5")
+    monkeypatch.setenv("HEALTH_RECHECK_INTERVAL_SECONDS", "30")
+
+    assert (HealthSettings().check_timeout_seconds, HealthSettings().recheck_interval_seconds) == (2.5, 30.0)
+    assert load_settings().health.recheck_interval_seconds == 30.0

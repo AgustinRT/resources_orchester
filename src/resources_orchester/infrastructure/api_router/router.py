@@ -1,6 +1,6 @@
 import logging
 from typing import Annotated, List, Optional
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
 from resources_orchester.domain.api_dtos.messages_request_dto import MessagesRequestDTO
 from resources_orchester.domain.api_dtos.resource_access_dto import (
     ResourceAccessDTO,
@@ -24,6 +24,9 @@ from resources_orchester.infrastructure.bootstrap.dependencies import (
 )
 from resources_orchester.infrastructure.bootstrap.settings import ApiSettings
 from resources_orchester.domain.model.data_resources import DataResources
+from resources_orchester.domain.model.pending_data_resources import PendingDataResources
+
+PENDING_REFERENCE_HEADER = "X-Pending-Reference"
 
 logging.basicConfig(
     level=logging.INFO,
@@ -35,14 +38,23 @@ logger = logging.getLogger(__name__)
 async def create_message_resource_endpoint(
     payload_message: MessagesRequestDTO,
     id_user: str,
-    service: CreateMessageResourceService
+    service: CreateMessageResourceService,
+    response: Response,
 ):
     """
     Endpoint que gestiona la creación de recursos de Mensajería.
     Flujo: DTO (HTTP) -> Service Layer (Caso de Uso) -> Domain Model.
+
+    201: recurso guardado en la base de datos. 202: base de datos no disponible, el recurso se ha
+    guardado en el almacén alternativo (pendiente de persistir); su referencia va en X-Pending-Reference.
     """
     try:
         created_resource = await service.create_message_resource(payload_message)
+        if isinstance(created_resource, PendingDataResources):
+            logger.warning("Base de datos no disponible: recurso '%s' del usuario %s guardado como pendiente (%s)",
+                           created_resource.name, id_user, created_resource.pending_reference)
+            response.status_code = status.HTTP_202_ACCEPTED
+            response.headers[PENDING_REFERENCE_HEADER] = created_resource.pending_reference
         return created_resource
 
     except PersistenceException as e:
@@ -189,7 +201,10 @@ def build_router(api_settings: ApiSettings) -> APIRouter:
     """Registers the endpoints under the paths configured in ApiSettings (loaded once at startup)."""
     router = APIRouter(prefix=api_settings.prefix)
     router.add_api_route(api_settings.new_resource, create_message_resource_endpoint, methods=["POST"],
-                         response_model=DataResources, status_code=status.HTTP_201_CREATED)
+                         response_model=DataResources, status_code=status.HTTP_201_CREATED,
+                         responses={status.HTTP_202_ACCEPTED: {
+                             "model": DataResources,
+                             "description": "Base de datos no disponible: recurso guardado como pendiente (cabecera X-Pending-Reference)."}})
     router.add_api_route(api_settings.search_resource, search_resources_endpoint, methods=["GET"],
                          response_model=List[DataResources], status_code=status.HTTP_200_OK)
     router.add_api_route(api_settings.new_resource_access, create_resource_access_endpoint, methods=["POST"],

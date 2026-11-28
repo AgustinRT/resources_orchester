@@ -131,8 +131,11 @@ async def test_non_finite_values_are_rejected():
 
 # --- Factory: the provider is chosen by configuration ---------------------------------------
 
-def test_factory_builds_voyage_from_settings():
-    client = build_embedding_client(EmbeddingSettings(provider="voyage", model="voyage-3.5-lite", api_key="vk"))
+def test_factory_builds_voyage_from_settings(monkeypatch):
+    # Only these values, not the committed .env.embedding (whose values are the developer's current choice)
+    # nor the shell: otherwise e.g. an Ollama EMBEDDING_BASE_URL would be taken as the Voyage URL.
+    monkeypatch.delenv("EMBEDDING_BASE_URL", raising=False)
+    client = build_embedding_client(EmbeddingSettings(_env_file=None, provider="voyage", model="voyage-3.5-lite", api_key="vk"))
 
     assert isinstance(client, VoyageEmbeddingClient)
     assert client.model_name == "voyage/voyage-3.5-lite"

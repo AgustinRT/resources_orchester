@@ -20,7 +20,7 @@ needs (review D9):
 import contextlib
 from typing import Annotated, AsyncGenerator, AsyncIterator
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from resources_orchester.application.ports.inbound.apply_resource_update_port_in import ApplyResourceUpdatePortIn
@@ -29,6 +29,7 @@ from resources_orchester.application.ports.inbound.resource_access_port_in impor
 from resources_orchester.application.ports.inbound.search_resources_port_in import SearchResourcesPortIn
 from resources_orchester.application.ports.outbound.application_query_port_out import ApplicationQueryPortOut
 from resources_orchester.application.ports.outbound.event_outbox_port_out import EventOutboxPortOut
+from resources_orchester.application.ports.outbound.pending_resource_store_port_out import PendingResourceStorePortOut
 from resources_orchester.application.ports.outbound.reference_command_port_out import ReferenceCommandPortOut
 from resources_orchester.application.ports.outbound.reference_query_port_out import ReferenceQueryPortOut
 from resources_orchester.application.ports.outbound.resource_access_port_out import ResourceAccessPortOut
@@ -38,9 +39,11 @@ from resources_orchester.application.use_cases.apply_resource_update import Appl
 from resources_orchester.application.use_cases.create_message_resource import CreateMessageResource
 from resources_orchester.application.use_cases.manage_resource_access import ManageResourceAccess
 from resources_orchester.application.use_cases.search_resources import SearchResources
+from resources_orchester.infrastructure.bootstrap.dependency_monitor import POSTGRES, DependencyMonitor
 from resources_orchester.infrastructure.bootstrap.settings import Settings
 from resources_orchester.infrastructure.messaging.kafka_workers.kafka_consumer_update import ApplyResourceUpdateFactory
 from resources_orchester.infrastructure.persistence.embeddings.embedding_client import EmbeddingClient
+from resources_orchester.infrastructure.persistence.pending.file_pending_resource_store import FilePendingResourceStore
 from resources_orchester.infrastructure.persistence.postgre_database import DatabaseManager
 from resources_orchester.infrastructure.persistence.repositories.application_repository import ApplicationRepository
 from resources_orchester.infrastructure.persistence.repositories.outbox_repository import OutboxRepository
@@ -55,8 +58,51 @@ def get_settings(request: Request) -> Settings:
     return request.app.state.settings
 
 
+def database_unavailable(detail: str) -> HTTPException:
+    """503 answered while PostgreSQL is unavailable (degraded mode). Same body shape as the other errors."""
+    return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                         detail={"success": False,
+                                 "message": "Base de datos no disponible; inténtelo de nuevo más tarde.",
+                                 "detalle": detail},
+                         headers={"Retry-After": "10"})
+
+
+def get_dependency_monitor(request: Request) -> DependencyMonitor:
+    return request.app.state.dependency_monitor
+
+
+def get_database_available(monitor: Annotated[DependencyMonitor, Depends(get_dependency_monitor)]) -> bool:
+    """
+    The database status ("is PostgreSQL available?") kept by the dependency monitor, read ONCE per
+    request: FastAPI caches it, so every provider of the request takes the same decision.
+    """
+    return monitor.is_available(POSTGRES)
+
+
+DatabaseAvailable = Annotated[bool, Depends(get_database_available)]
+
+
+def require_database(database_available: DatabaseAvailable, request: Request) -> None:
+    """
+    Degraded-mode gate for the use cases that cannot work without PostgreSQL: while it is known to
+    be unavailable they answer 503 at once instead of waiting for a connection timeout and failing
+    with a 500. Use cases with an alternative (creating resources: pending store) do not use it.
+    """
+    if not database_available:
+        raise database_unavailable(get_dependency_monitor(request).status(POSTGRES).detail)
+
+
+DatabaseRequired = Annotated[None, Depends(require_database)]
+
+
 def get_database(request: Request) -> DatabaseManager:
+    """Opening a session does not connect: a provider may build its ports while the database is down."""
     return request.app.state.database
+
+
+def get_pending_resource_store(settings: Annotated[Settings, Depends(get_settings)]) -> PendingResourceStorePortOut:
+    """Alternative persistence used while the database is unavailable (files under PENDING_RESOURCES_DIR)."""
+    return FilePendingResourceStore(settings.pending_resources.dir)
 
 
 def get_embedding_client(request: Request) -> EmbeddingClient:
@@ -120,17 +166,22 @@ ResourceAccessPort = Annotated[ResourceAccessPortOut, Depends(get_resource_acces
 
 # --- Use cases: one provider each, with only the ports it needs -----------------------
 
-def get_create_message_resource(unit_of_work: UnitOfWork, application_query: ApplicationQueryPort,
-                                reference_command: ReferenceCommandPort, event_outbox: EventOutboxPort) -> CreateMessageResourcePortIn:
+def get_create_message_resource(database_available: DatabaseAvailable, unit_of_work: UnitOfWork,
+                                application_query: ApplicationQueryPort, reference_command: ReferenceCommandPort,
+                                event_outbox: EventOutboxPort,
+                                pending_store: Annotated[PendingResourceStorePortOut, Depends(get_pending_resource_store)]
+                                ) -> CreateMessageResourcePortIn:
+    """No DatabaseRequired gate: while the database is unavailable the use case keeps the resource in the pending store."""
     return CreateMessageResource(unit_of_work=unit_of_work, application_query_port_out=application_query,
-                                 reference_command_port_out=reference_command, event_outbox_port_out=event_outbox)
+                                 reference_command_port_out=reference_command, event_outbox_port_out=event_outbox,
+                                 pending_resource_store=pending_store, database_available=database_available)
 
 
-def get_search_resources(resource_query: ResourceQueryPort) -> SearchResourcesPortIn:
+def get_search_resources(_: DatabaseRequired, resource_query: ResourceQueryPort) -> SearchResourcesPortIn:
     return SearchResources(resource_query_port_out=resource_query)
 
 
-def get_resource_access_service(unit_of_work: UnitOfWork, resource_access: ResourceAccessPort,
+def get_resource_access_service(_: DatabaseRequired, unit_of_work: UnitOfWork, resource_access: ResourceAccessPort,
                                 settings: Annotated[Settings, Depends(get_settings)]) -> ResourceAccessPortIn:
     """The search values come from configuration (ResourceAccessSettings), never from the use case."""
     search = settings.resource_access

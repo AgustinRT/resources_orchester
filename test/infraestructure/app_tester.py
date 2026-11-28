@@ -1,4 +1,6 @@
 """Helpers to build the real FastAPI application (create_app) with injected test settings."""
+import tempfile
+from pathlib import Path
 from typing import Optional
 
 import httpx
@@ -9,7 +11,9 @@ from resources_orchester.infrastructure.bootstrap.settings import (
     ApiSettings,
     DatabaseSettings,
     EmbeddingSettings,
+    HealthSettings,
     KafkaSettings,
+    PendingResourceSettings,
     ResourceAccessSettings,
     Settings,
 )
@@ -18,18 +22,26 @@ from resources_orchester.infrastructure.bootstrap.settings import (
 UNUSED_DATABASE = DatabaseSettings(host="db.invalid", port=5432, user="unused", password="unused", db="unused")
 
 
+# Tests never write pending resources into the source tree (src/temp_resource/persist_pending).
+TEST_PENDING_RESOURCES = PendingResourceSettings(dir=Path(tempfile.mkdtemp(prefix="pending_resources_")))
+
+
 # Real provider settings, never called: tests replace the embedding client (see fake_embedding_client).
 UNUSED_EMBEDDING = EmbeddingSettings(provider="ollama", model="unused", base_url="http://embedding.invalid")
 
 
 def build_test_app(database: Optional[DatabaseSettings] = None, kafka: Optional[KafkaSettings] = None,
                    api: Optional[ApiSettings] = None, embedding: Optional[EmbeddingSettings] = None,
-                   resource_access: Optional[ResourceAccessSettings] = None) -> FastAPI:
+                   resource_access: Optional[ResourceAccessSettings] = None,
+                   health: Optional[HealthSettings] = None,
+                   pending_resources: Optional[PendingResourceSettings] = None) -> FastAPI:
     return create_app(Settings(database=database or UNUSED_DATABASE,
                                kafka=kafka or KafkaSettings(),
                                api=api or ApiSettings(),
                                embedding=embedding or UNUSED_EMBEDDING,
-                               resource_access=resource_access or ResourceAccessSettings()))
+                               resource_access=resource_access or ResourceAccessSettings(),
+                               health=health or HealthSettings(),
+                               pending_resources=pending_resources or TEST_PENDING_RESOURCES))
 
 
 def client_for(app: FastAPI) -> httpx.AsyncClient:
