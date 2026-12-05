@@ -29,6 +29,7 @@ from resources_orchester.application.ports.inbound.resource_access_port_in impor
 from resources_orchester.application.ports.inbound.search_resources_port_in import SearchResourcesPortIn
 from resources_orchester.application.ports.outbound.application_query_port_out import ApplicationQueryPortOut
 from resources_orchester.application.ports.outbound.event_outbox_port_out import EventOutboxPortOut
+from resources_orchester.application.ports.outbound.pending_message_store_port_out import PendingMessageStorePortOut
 from resources_orchester.application.ports.outbound.pending_resource_store_port_out import PendingResourceStorePortOut
 from resources_orchester.application.ports.outbound.reference_command_port_out import ReferenceCommandPortOut
 from resources_orchester.application.ports.outbound.reference_query_port_out import ReferenceQueryPortOut
@@ -42,6 +43,7 @@ from resources_orchester.application.use_cases.search_resources import SearchRes
 from resources_orchester.infrastructure.bootstrap.dependency_monitor import POSTGRES, DependencyMonitor
 from resources_orchester.infrastructure.bootstrap.settings import Settings
 from resources_orchester.infrastructure.messaging.kafka_workers.kafka_consumer_update import ApplyResourceUpdateFactory
+from resources_orchester.infrastructure.messaging.pending.file_pending_message_store import FilePendingMessageStore
 from resources_orchester.infrastructure.persistence.embeddings.embedding_client import EmbeddingClient
 from resources_orchester.infrastructure.persistence.pending.file_pending_resource_store import FilePendingResourceStore
 from resources_orchester.infrastructure.persistence.postgre_database import DatabaseManager
@@ -105,6 +107,22 @@ def get_pending_resource_store(settings: Annotated[Settings, Depends(get_setting
     return FilePendingResourceStore(settings.pending_resources.dir)
 
 
+def get_kafka_available(request: Request) -> bool:
+    """
+    The server-wide flag ``app.state.kafka_available`` ("is the Kafka broker available?"), kept up to date
+    by the dependency monitor (see bootstrap/lifespan.py). Read ONCE per request (FastAPI caches it).
+    """
+    return request.app.state.kafka_available
+
+
+KafkaAvailable = Annotated[bool, Depends(get_kafka_available)]
+
+
+def get_pending_message_store(settings: Annotated[Settings, Depends(get_settings)]) -> PendingMessageStorePortOut:
+    """Alternative messaging used while the Kafka broker is unavailable (files under PENDING_MESSAGES_DIR)."""
+    return FilePendingMessageStore(settings.pending_messages.dir)
+
+
 def get_embedding_client(request: Request) -> EmbeddingClient:
     """AI model client chosen by EMBEDDING_* configuration (created once by the lifespan)."""
     return request.app.state.embedding_client
@@ -166,15 +184,20 @@ ResourceAccessPort = Annotated[ResourceAccessPortOut, Depends(get_resource_acces
 
 # --- Use cases: one provider each, with only the ports it needs -----------------------
 
-def get_create_message_resource(database_available: DatabaseAvailable, unit_of_work: UnitOfWork,
-                                application_query: ApplicationQueryPort, reference_command: ReferenceCommandPort,
-                                event_outbox: EventOutboxPort,
-                                pending_store: Annotated[PendingResourceStorePortOut, Depends(get_pending_resource_store)]
+def get_create_message_resource(database_available: DatabaseAvailable, kafka_available: KafkaAvailable,
+                                unit_of_work: UnitOfWork, application_query: ApplicationQueryPort,
+                                reference_command: ReferenceCommandPort, event_outbox: EventOutboxPort,
+                                pending_store: Annotated[PendingResourceStorePortOut, Depends(get_pending_resource_store)],
+                                pending_messages: Annotated[PendingMessageStorePortOut, Depends(get_pending_message_store)]
                                 ) -> CreateMessageResourcePortIn:
-    """No DatabaseRequired gate: while the database is unavailable the use case keeps the resource in the pending store."""
+    """
+    No DatabaseRequired gate: while the database is unavailable the use case keeps the resource in the
+    pending store, and while the Kafka broker is unavailable it also keeps its message in the pending-messages store.
+    """
     return CreateMessageResource(unit_of_work=unit_of_work, application_query_port_out=application_query,
                                  reference_command_port_out=reference_command, event_outbox_port_out=event_outbox,
-                                 pending_resource_store=pending_store, database_available=database_available)
+                                 pending_resource_store=pending_store, database_available=database_available,
+                                 pending_message_store=pending_messages, broker_available=kafka_available)
 
 
 def get_search_resources(_: DatabaseRequired, resource_query: ResourceQueryPort) -> SearchResourcesPortIn:

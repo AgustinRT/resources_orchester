@@ -26,6 +26,7 @@ KAFKA_ENV_FILE = _PACKAGE_DIR / "infrastructure" / "messaging" / ".env.messaging
 API_ENV_FILE = _PACKAGE_DIR / "infrastructure" / "api_router" / ".env.api"
 EMBEDDING_ENV_FILE = _PACKAGE_DIR / "infrastructure" / "persistence" / "embeddings" / ".env.embedding"
 PENDING_RESOURCES_DEFAULT_DIR = _PACKAGE_DIR.parent / "temp_resource" / "persist_pending"   # src/temp_resource/persist_pending
+PENDING_MESSAGES_DEFAULT_DIR = _PACKAGE_DIR.parent / "temp_resource" / "message_pending"    # src/temp_resource/message_pending
 
 
 class DatabaseSettings(BaseSettings):
@@ -164,6 +165,21 @@ class PendingResourceSettings(BaseSettings):
         return value if value.is_absolute() else PROJECT_ROOT / value
 
 
+class PendingMessageSettings(BaseSettings):
+    """
+    Alternative messaging used while the Kafka broker is unavailable (infrastructure/messaging/pending).
+    Env var: PENDING_MESSAGES_DIR (a relative path is taken from the project root, never from the CWD).
+    """
+    model_config = SettingsConfigDict(env_prefix="PENDING_MESSAGES_", extra="ignore")
+
+    dir: Path = PENDING_MESSAGES_DEFAULT_DIR
+
+    @field_validator("dir", mode="after")
+    @classmethod
+    def _relative_to_the_project(cls, value: Path) -> Path:
+        return value if value.is_absolute() else PROJECT_ROOT / value
+
+
 class Settings(BaseModel):
     """Aggregate handed to the composition root (create_app / lifespan / providers)."""
     database: DatabaseSettings
@@ -173,10 +189,12 @@ class Settings(BaseModel):
     resource_access: ResourceAccessSettings
     health: HealthSettings = Field(default_factory=HealthSettings)
     pending_resources: PendingResourceSettings = Field(default_factory=PendingResourceSettings)
+    pending_messages: PendingMessageSettings = Field(default_factory=PendingMessageSettings)
 
 
 def load_settings() -> Settings:
     """Reads every settings group from its sources. Called once per application instance."""
     return Settings(database=DatabaseSettings(), kafka=KafkaSettings(), api=ApiSettings(),
                     embedding=EmbeddingSettings(), resource_access=ResourceAccessSettings(),
-                    health=HealthSettings(), pending_resources=PendingResourceSettings())
+                    health=HealthSettings(), pending_resources=PendingResourceSettings(),
+                    pending_messages=PendingMessageSettings())

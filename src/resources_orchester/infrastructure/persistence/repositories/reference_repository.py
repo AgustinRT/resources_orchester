@@ -7,6 +7,7 @@ from resources_orchester.application.ports.outbound.reference_command_port_out i
 from resources_orchester.application.ports.outbound.reference_query_port_out import ReferenceQueryPortOut
 from resources_orchester.application.ports.outbound.resource_query_port_out import ResourceQueryPortOut
 from resources_orchester.domain.enum.data_use import DataUse
+from resources_orchester.domain.model.resource_type_rules import data_use_for_competence, default_type_data
 from resources_orchester.domain.exception.domain_exceptions import NotFoundException
 from resources_orchester.domain.model.application import Application
 from resources_orchester.domain.model.data_resources import DataResources
@@ -16,22 +17,18 @@ from resources_orchester.infrastructure.persistence.entities.link_dict_applicati
 from resources_orchester.infrastructure.persistence.entities.registry_applications import RegistryApplications
 
 
-# Inverso de la regla de creación de los casos de uso (competence/type_data por familia, ver use_cases).
-# La tabla solo persiste el DataUse, así que es la fuente para reconstruir el modelo de dominio.
-_DOMAIN_ATTRS_BY_USE: Dict[DataUse, Tuple[str, str]] = {
-    DataUse.ASYNC_MESSAGE: ("messaging", "json"),
-    DataUse.DB_TABLE: ("database", "dbRow"),
-    DataUse.REST_OBJ: ("api_gateway", "http/json"),
-}
+def _domain_attrs(data_use: DataUse) -> Tuple[str, str]:
+    """
+    (competence, type_data) de un recurso guardado: la tabla solo persiste el DataUse. La competencia es su valor;
+    el type_data es el único válido para el tipo, o el primero si admite varios (bbdd: 'sql', también para los
+    recursos creados como bbdd/json).
+    """
+    return data_use.value, default_type_data(data_use).value
 
 
 def _data_use_for(data: DataResources) -> DataUse:
-    """Regla de persistencia: competencia del recurso -> tipo de uso almacenado."""
-    if data.competence == "messaging":
-        return DataUse.ASYNC_MESSAGE
-    if data.competence == "database":
-        return DataUse.DB_TABLE
-    return DataUse.REST_OBJ
+    """Regla de persistencia: competencia del recurso -> tipo de uso almacenado (misma regla que el evento publicado)."""
+    return data_use_for_competence(data.competence)
 
 
 class ReferenceRepository(ReferenceQueryPortOut, ReferenceCommandPortOut, ResourceQueryPortOut):
@@ -52,7 +49,7 @@ class ReferenceRepository(ReferenceQueryPortOut, ReferenceCommandPortOut, Resour
     @staticmethod
     def _to_domain(record: DataRefDict) -> DataResources:
         """Traduce la entidad ORM al modelo de dominio (la entidad no sale del adaptador)."""
-        competence, type_data = _DOMAIN_ATTRS_BY_USE[record.data_use_dictionay]
+        competence, type_data = _domain_attrs(record.data_use_dictionay)
         return DataResources(
             name=record.name_data,
             description=record.description_data,
@@ -73,7 +70,7 @@ class ReferenceRepository(ReferenceQueryPortOut, ReferenceCommandPortOut, Resour
             "name_data": data.name,
             "description_data": data.description,
             "data_use_dictionay": _data_use_for(data),
-            "fields": [field.model_dump() for field in data.fields],
+            "fields": [field.model_dump(mode="json") for field in data.fields],
         }
 
     # --- ResourceQueryPortOut ---

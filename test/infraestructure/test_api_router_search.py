@@ -59,8 +59,8 @@ def mock_service(app: FastAPI) -> AsyncMock:
 
 
 def _resource(name: str) -> DataResources:
-    return DataResources(name=name, description={"es_ES": "d"}, competence="database",
-                         process_apply=None, type_data="dbRow", fields=[])
+    return DataResources(name=name, description={"es_ES": "d"}, competence="bbdd",
+                         process_apply=None, type_data="sql", fields=[])
 
 
 @pytest.mark.asyncio
@@ -68,11 +68,11 @@ async def test_search_endpoint_returns_resources_and_forwards_name_and_type(app,
     mock_service.search_resources_by_name.return_value = [_resource("orders_table"), _resource("orders_archive")]
 
     async with _client(app) as client:
-        response = await client.get(_search_url(app), params={"name": "orders", "type": "DB_TABLE"})
+        response = await client.get(_search_url(app), params={"name": "orders", "type": "bbdd"})
 
     assert response.status_code == 200
     assert [r["name"] for r in response.json()] == ["orders_table", "orders_archive"]
-    mock_service.search_resources_by_name.assert_awaited_once_with("orders", DataUse.DB_TABLE)
+    mock_service.search_resources_by_name.assert_awaited_once_with("orders", DataUse.BBDD)
 
 
 @pytest.mark.asyncio
@@ -157,8 +157,8 @@ async def test_search_endpoint_end_to_end(app, real_wiring, reference_command_po
     token = uuid.uuid4().hex
     seeded = {}
     for name, competence in [(f"shipment_{token}_event", "messaging"),
-                             (f"shipment_{token}_table", "database"),
-                             (f"unrelated_{uuid.uuid4().hex}", "database")]:
+                             (f"shipment_{token}_table", "bbdd"),
+                             (f"unrelated_{uuid.uuid4().hex}", "bbdd")]:
         resource = create_random_data_resources()
         resource.name, resource.competence = name, competence
         await reference_command_port_out.save_data_dictionary_reference(resource)
@@ -166,7 +166,7 @@ async def test_search_endpoint_end_to_end(app, real_wiring, reference_command_po
 
     async with _client(app) as client:
         by_name = await client.get(_search_url(app), params={"name": f"SHIPMENT_{token}"})
-        by_name_and_type = await client.get(_search_url(app), params={"name": token, "type": "DB_TABLE"})
+        by_name_and_type = await client.get(_search_url(app), params={"name": token, "type": "bbdd"})
         no_match = await client.get(_search_url(app), params={"name": f"missing_{uuid.uuid4().hex}"})
 
     assert by_name.status_code == 200
@@ -177,8 +177,8 @@ async def test_search_endpoint_end_to_end(app, real_wiring, reference_command_po
     assert len(body) == 1
     expected = seeded[f"shipment_{token}_table"]
     assert body[0]["name"] == expected.name
-    assert body[0]["competence"] == "database"
-    assert body[0]["type_data"] == "dbRow"
+    assert body[0]["competence"] == "bbdd"
+    assert body[0]["type_data"] == "sql"          # the database keeps the DataUse: its default type_data
     assert body[0]["description"] == expected.description
     assert body[0]["fields"] == [f.model_dump() for f in expected.fields]
 

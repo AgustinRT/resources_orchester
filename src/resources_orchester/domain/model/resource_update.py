@@ -3,7 +3,7 @@ from typing import Dict, List
 from pydantic import BaseModel, ConfigDict, Field
 
 from resources_orchester.domain.enum.data_use import DataUse
-from resources_orchester.domain.model.data_field_resource import DataFieldResource
+from resources_orchester.domain.model.resource_field import ResourceField
 
 
 class ResourceUpdate(BaseModel):
@@ -16,4 +16,4 @@ class ResourceUpdate(BaseModel):
     name: str = Field(..., min_length=1)
     data_use: DataUse
     description: Dict[str, str]
-    fields: List[DataFieldResource]
+    fields: List[ResourceField]

@@ -16,7 +16,7 @@ INSERT = text("""INSERT INTO resource_user_access (username, resource_id, predic
 async def _new_resource(session: AsyncSession) -> int:
     return (await session.execute(text(
         """INSERT INTO data_dict_registry (name_data, data_use_dictionay, description_data)
-           VALUES ('access_test_resource', 'ASYNC_MESSAGE', '{}'::jsonb) RETURNING dictionary_id"""))).scalar_one()
+           VALUES ('access_test_resource', 'MESSAGING', '{}'::jsonb) RETURNING dictionary_id"""))).scalar_one()
 
 
 async def _insert(session: AsyncSession, resource_id: int, username="jdoe", predicate="¿Qué campos tiene?",

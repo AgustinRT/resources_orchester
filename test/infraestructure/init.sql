@@ -6,7 +6,9 @@ CREATE DATABASE resourcesdb WITH OWNER = admin ENCODING = 'UTF8';
 -- pgvector: vector data type and similarity operators (needs the pgvector/pgvector image, see docker-compose.yaml).
 CREATE EXTENSION IF NOT EXISTS vector;
 
-CREATE TYPE data_use AS ENUM ('ASYNC_MESSAGE', 'DB_TABLE', 'REST_OBJ');
+-- Work area of a resource: the member NAMES of the DataUse enum (domain/enum/data_use.py).
+CREATE TYPE data_use AS ENUM ('MESSAGING', 'BBDD', 'CONTRACT_HTTP', 'FUNCTIONAL_CONTEXT', 'TECHNICAL_CONTEXT',
+                              'TEMPLATE_CODE', 'TEMPLATE_VISUAL');
 
 drop table IF EXISTS type_applications_definition CASCADE;
 drop SEQUENCE IF EXISTS type_applications_definition_seq;

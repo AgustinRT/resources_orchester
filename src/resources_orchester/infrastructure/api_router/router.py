@@ -1,7 +1,9 @@
 import logging
-from typing import Annotated, List, Optional
-from fastapi import APIRouter, HTTPException, Query, Response, status
-from resources_orchester.domain.api_dtos.messages_request_dto import MessagesRequestDTO
+from typing import Annotated, Any, Callable, Coroutine, Dict, List, Optional
+from fastapi import APIRouter, Body, HTTPException, Query, Request, Response, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
+from resources_orchester.domain.api_dtos.messages_request_dto import EXAMPLE_REQUEST, MessagesRequestDTO
 from resources_orchester.domain.api_dtos.resource_access_dto import (
     ResourceAccessDTO,
     ResourceAccessListResponseDTO,
@@ -35,8 +37,80 @@ logging.basicConfig(
 
 logger = logging.getLogger(__name__)
 
+CREATE_RESOURCE_EXAMPLES = {
+    "contract_http": {"summary": "Contrato HTTP (json): campos", "value": EXAMPLE_REQUEST},
+    "messaging": {"summary": "Mensajería (json): campos", "value": {
+        "name": "orders_topic", "type": "messaging", "type_data": "json", "description": ["es_ES pedidos", "en_US orders"],
+        "resource": [{"name": "order_id", "type": "uuid", "description": ["identificador"]}]}},
+    "bbdd": {"summary": "Base de datos (sql): código SQL", "value": {
+        "name": "orders_table", "type": "bbdd", "type_data": "sql", "description": ["es_ES tabla de pedidos"],
+        "resource": [{"name": "create_orders", "type_command": "create", "description": "Crea la tabla de pedidos.",
+                      "sql": "CREATE TABLE orders (\n    id BIGINT PRIMARY KEY\n);"}]}},
+    "technical_context": {"summary": "Contexto técnico (md): documento", "value": {
+        "name": "orders_architecture", "type": "technical_context", "type_data": "md", "description": ["es_ES arquitectura"],
+        "resource": [{"name": "overview", "type_context": "technic", "description": "Visión general del servicio de pedidos.",
+                      "context": "# Pedidos\n\nEl servicio publica en el topic `orders`."}]}},
+    "invalid_combination": {"summary": "Inválido: technical_context solo admite md (400)", "value": {
+        "name": "foo_resource", "type": "technical_context", "type_data": "sql", "description": ["es_ES d"]}},
+    "missing_name": {"summary": "Inválido: sin name (400)", "value": {
+        "type": "messaging", "type_data": "json", "description": ["es_ES d"]}},
+}
+
+INVALID_REQUEST_MESSAGE = "Petición no válida; el recurso no se ha creado."
+INVALID_REQUEST_STATUS_EXTENSION = "x-invalid-request-status"
+
+
+def remove_unused_validation_responses(openapi_schema: Dict[str, Any]) -> Dict[str, Any]:
+    """Drops the default 422 response of the operations that answer invalid requests with 400 (never 422)."""
+    for path in openapi_schema.get("paths", {}).values():
+        for operation in path.values():
+            if isinstance(operation, dict) and operation.get(INVALID_REQUEST_STATUS_EXTENSION) == status.HTTP_400_BAD_REQUEST:
+                operation.get("responses", {}).pop("422", None)
+    return openapi_schema
+
+
+def _invalid_request_errors(error: RequestValidationError) -> List[Dict[str, str]]:
+    """One {"field", "message"} per problem, JSON-safe (the raw errors may hold exception objects)."""
+    problems = []
+    for item in error.errors():
+        location = [str(part) for part in item.get("loc", ()) if part != "body"]
+        message = str(item.get("msg", "")).removeprefix("Value error, ")
+        problems.append({"field": ".".join(location) or "body", "message": message})
+    return problems
+
+
+class BadRequestOnInvalidBodyRoute(APIRoute):
+    """
+    Route whose invalid requests (body or parameters that do not match the DTO: missing or wrong name, type,
+    type_data, resource...) answer 400 Bad Request instead of FastAPI's default 422, with every problem listed:
+    {"detail": {"message", "detalle", "errors": [{"field", "message"}]}}. Only the routes that use it are affected.
+    Its operations are marked in OpenAPI (``x-invalid-request-status: 400``) so the 422 FastAPI documents by default
+    is removed from them (``remove_unused_validation_responses``).
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.openapi_extra = {**(self.openapi_extra or {}), INVALID_REQUEST_STATUS_EXTENSION: status.HTTP_400_BAD_REQUEST}
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def handler_with_bad_request(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except RequestValidationError as error:
+                problems = _invalid_request_errors(error)
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={
+                    "message": INVALID_REQUEST_MESSAGE,
+                    "detalle": " | ".join(f"{p['field']}: {p['message']}" for p in problems),
+                    "errors": problems,
+                })
+
+        return handler_with_bad_request
+
+
 async def create_message_resource_endpoint(
-    payload_message: MessagesRequestDTO,
+    payload_message: Annotated[MessagesRequestDTO, Body(openapi_examples=CREATE_RESOURCE_EXAMPLES)],
     id_user: str,
     service: CreateMessageResourceService,
     response: Response,
@@ -47,6 +121,8 @@ async def create_message_resource_endpoint(
 
     201: recurso guardado en la base de datos. 202: base de datos no disponible, el recurso se ha
     guardado en el almacén alternativo (pendiente de persistir); su referencia va en X-Pending-Reference.
+    400: la petición no es válida (p. ej. sin name, type ausente o desconocido, una combinación type /
+    type_data no permitida, entradas de resource que no son del modelo del type o un campo desconocido).
     """
     try:
         created_resource = await service.create_message_resource(payload_message)
@@ -67,6 +143,11 @@ async def create_message_resource_endpoint(
                 "message": "No se ha podido guardar el recurso; no se ha creado ni notificado.",
                 "detalle": "Error de persistencia"
             }
+        )
+    except ValidationException as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"message": INVALID_REQUEST_MESSAGE, "detalle": e.message}
         )
     except MessagingException as e:
         # El broker no está disponible: no es un error del cliente. La transacción se revierte.
@@ -202,9 +283,14 @@ def build_router(api_settings: ApiSettings) -> APIRouter:
     router = APIRouter(prefix=api_settings.prefix)
     router.add_api_route(api_settings.new_resource, create_message_resource_endpoint, methods=["POST"],
                          response_model=DataResources, status_code=status.HTTP_201_CREATED,
+                         route_class_override=BadRequestOnInvalidBodyRoute,
                          responses={status.HTTP_202_ACCEPTED: {
                              "model": DataResources,
-                             "description": "Base de datos no disponible: recurso guardado como pendiente (cabecera X-Pending-Reference)."}})
+                             "description": "Base de datos no disponible: recurso guardado como pendiente (cabecera X-Pending-Reference)."},
+                                    status.HTTP_400_BAD_REQUEST: {
+                             "description": "Petición no válida (name, type, type_data, resource...): "
+                                            '{"detail": {"message", "detalle", "errors": [{"field", "message"}]}}. '
+                                            "Nada se guarda ni se publica."}})
     router.add_api_route(api_settings.search_resource, search_resources_endpoint, methods=["GET"],
                          response_model=List[DataResources], status_code=status.HTTP_200_OK)
     router.add_api_route(api_settings.new_resource_access, create_resource_access_endpoint, methods=["POST"],

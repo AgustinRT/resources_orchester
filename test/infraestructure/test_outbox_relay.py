@@ -54,7 +54,7 @@ async def _add_events(database: DatabaseManager, names: List[str]) -> None:
         for name in names:
             resource = create_random_data_resources()
             resource.name = name
-            await outbox.add(ResourceUpdatedEvent(resource=resource, family=FamilyResource.DATAS, data_use=DataUse.ASYNC_MESSAGE))
+            await outbox.add(ResourceUpdatedEvent(resource=resource, family=FamilyResource.DATAS, data_use=DataUse.MESSAGING))
 
 
 async def _rows(database: DatabaseManager) -> List[OutboxEvent]:

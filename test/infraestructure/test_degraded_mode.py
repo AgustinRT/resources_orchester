@@ -79,7 +79,7 @@ async def _requests_while_degraded(app: FastAPI) -> dict:
             "health": await client.get("/health"),
             "search": await client.get(app.url_path_for("search_resources_endpoint"), params={"name": "x"}),
             "create": await client.post(app.url_path_for("create_message_resource_endpoint", id_user="u"),
-                                        json={"name": "n", "description": ["es_ES d"], "fields_add": []}),
+                                        json={"name": "n", "type": "messaging", "type_data": "json", "description": ["es_ES d"], "resource": []}),
             "accesses": await client.get(app.url_path_for("search_resource_access_endpoint"), params={"username": "x"}),
         }
 
@@ -270,7 +270,7 @@ async def test_postgres_reachable_later_is_used_without_restart(database_setting
                          pending_resources=PendingResourceSettings(dir=tmp_path))
     search_url = app.url_path_for("search_resources_endpoint")
     create_url = app.url_path_for("create_message_resource_endpoint", id_user="u")
-    payload = {"name": f"late_{uuid.uuid4().hex[:8]}", "description": ["es_ES d"], "fields_add": []}
+    payload = {"name": f"late_{uuid.uuid4().hex[:8]}", "type": "messaging", "type_data": "json", "description": ["es_ES d"], "resource": []}
 
     # The forwarder outlives the lifespan (the pool is disposed first) and then drops whatever is
     # still connected: closing it waits for every proxied connection, and a health check cancelled

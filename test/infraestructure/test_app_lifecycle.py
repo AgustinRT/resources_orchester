@@ -21,7 +21,7 @@ from sqlalchemy import event, func, select
 
 from resources_orchester.domain.enum.data_use import DataUse
 from resources_orchester.domain.enum.family_resources import FamilyResource
-from resources_orchester.infrastructure.bootstrap.settings import DatabaseSettings, KafkaSettings
+from resources_orchester.infrastructure.bootstrap.settings import DatabaseSettings, KafkaSettings, PendingMessageSettings
 from resources_orchester.infrastructure.messaging.dtos.message_resource_payload import MessageResourcePayload
 from resources_orchester.infrastructure.messaging.kafka_workers import kafka_producer as kafka_producer_module
 from resources_orchester.infrastructure.messaging.kafka_workers.kafka_producer import WorkerKafkaProducer
@@ -37,8 +37,8 @@ pytestmark = pytest.mark.usefixtures("truncate_resource_tables")
 
 
 def _message_payload(name: str) -> dict:
-    return {"name": name, "description": ["es_ES d", "en_US d"],
-            "fields_add": [{"name": "id", "type": "uuid", "description": ["pk"]}]}
+    return {"name": name, "type": "messaging", "type_data": "json", "description": ["es_ES d", "en_US d"],
+            "resource": [{"name": "id", "type": "uuid", "description": ["pk"]}]}
 
 
 def _free_port() -> int:
@@ -185,16 +185,19 @@ async def _count_equals(app: FastAPI, stmt, expected: int) -> bool:
 
 @pytest.mark.asyncio
 async def test_kafka_down_resources_are_created_and_events_delivered_when_it_returns(database_settings: DatabaseSettings,
-                                                                                    kafka_settings: KafkaSettings, kafka_container: str):
+                                                                                    kafka_settings: KafkaSettings, kafka_container: str,
+                                                                                    tmp_path):
     """
     Broker unreachable from startup: the app starts, reads work, creating a resource succeeds (201) and
     its event waits in the outbox (attempts recorded). When Kafka becomes reachable the relay delivers
     it without a restart. (Before the outbox, the POST answered 503 and the resource was not created.)
+    The message is also kept by the alternative messaging (pending-messages folder) while Kafka is down.
     """
     port = _free_port()
     kafka_down = kafka_settings.model_copy(update={"bootstrap_servers": f"127.0.0.1:{port}",
                                                    "outbox_poll_interval_seconds": 0.2, "consumer_retry_backoff_seconds": 0.2})
-    app: FastAPI = build_test_app(database=database_settings, kafka=kafka_down)
+    app: FastAPI = build_test_app(database=database_settings, kafka=kafka_down,
+                                  pending_messages=PendingMessageSettings(dir=tmp_path))
     name = f"while_down_{uuid.uuid4().hex[:8]}"
 
     started = time.perf_counter()
@@ -206,6 +209,8 @@ async def test_kafka_down_resources_are_created_and_events_delivered_when_it_ret
 
         assert created.status_code == 201
         assert [r["name"] for r in found.json()] == [name]
+        [message_file] = tmp_path.glob("*.json")
+        assert MessageResourcePayload.model_validate_json(message_file.read_text()).source == name
         retried = select(func.count()).select_from(OutboxEvent).where(OutboxEvent.published_at.is_(None), OutboxEvent.attempts > 0)
         assert await _eventually(lambda: _count_equals(app, retried, 1)), "the relay tried and kept the event pending"
 
@@ -234,7 +239,7 @@ async def test_consumer_updates_persisted_state_through_the_use_case(database_se
     updated = resource.model_copy(update={"description": {"es_ES": "actualizado desde Kafka"},
                                           "fields": create_random_data_resources().fields})
     update_message = MessageResourcePayload.from_data_resources(
-        {"family_destination": FamilyResource.DATAS, "resource_value": DataUse.ASYNC_MESSAGE}, updated).model_dump(mode="json")
+        {"family_destination": FamilyResource.DATAS, "resource_value": DataUse.MESSAGING}, updated).model_dump(mode="json")
 
     async with app.router.lifespan_context(app):
         async with app.state.database.session() as session:

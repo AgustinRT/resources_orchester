@@ -162,3 +162,21 @@ async def test_wait_until_unavailable_blocks_while_the_dependency_is_available()
     probe.up = False
     await monitor.check("db")
     await asyncio.wait_for(waiter, timeout=1)
+
+
+@pytest.mark.asyncio
+async def test_on_status_receives_the_initial_status_and_every_check():
+    """The hook behind the server-wide ``app.state.kafka_available`` flag (bootstrap/lifespan.py)."""
+    broker = SwitchableProbe(up=False)
+    seen = []
+    monitor = DependencyMonitor(probes={"kafka": broker}, timeout_seconds=1.0, interval_seconds=60.0,
+                                on_status=lambda status: seen.append((status.name, status.available)))
+    assert seen == [("kafka", False)], "known (as unavailable) before the first check"
+
+    await monitor.check("kafka")
+    broker.up = True
+    await monitor.check("kafka")
+    await monitor.check("kafka")
+
+    assert seen == [("kafka", False), ("kafka", False), ("kafka", True), ("kafka", True)]
+    assert seen[-1][1] == monitor.is_available("kafka")

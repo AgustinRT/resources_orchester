@@ -9,8 +9,10 @@ is not available is reported and handled by its fallback:
 * PostgreSQL unavailable or not configured: the endpoints that need it answer 503 right away
   (see ``get_database`` in bootstrap/dependencies.py), the outbox relay pauses and the Kafka
   consumer holds its messages until the database is back. ``/`` and ``/health`` keep working.
-* Kafka unavailable: resources are still created; their events wait in the transactional
-  outbox and the relay publishes them when Kafka is back. The Kafka listener (consumer) is
+* Kafka unavailable (server-wide flag ``app.state.kafka_available`` is False): resources are still
+  created; their events wait in the transactional outbox and the relay publishes them when Kafka is
+  back, and the message of every resource created meanwhile is also written to the pending-messages
+  folder (alternative messaging, see messaging/pending). The Kafka listener (consumer) is
   deactivated while the broker is not reachable and activated again when it is.
 
 When a dependency comes back, the next check marks it available again: no restart needed.
@@ -66,11 +68,16 @@ class DependencyMonitor:
     * ``is_available`` is cheap (no I/O): used on every request and by the background workers.
     * ``wait_until_available`` / ``wait_until_unavailable`` block until a dependency is available /
       lost (Kafka consumer, Kafka listener activation).
+    * ``on_status`` (optional) receives every status the monitor records, starting with the initial
+      "not checked yet" one, synchronously: whatever it updates (e.g. the server-wide
+      ``app.state.kafka_available`` flag, see bootstrap/lifespan.py) is always the monitor's view.
     Status changes are logged once (warning when lost, info when recovered); repeated failures are not.
     """
 
-    def __init__(self, probes: Mapping[str, Probe], timeout_seconds: float, interval_seconds: float):
+    def __init__(self, probes: Mapping[str, Probe], timeout_seconds: float, interval_seconds: float,
+                 on_status: Optional[Callable[[DependencyStatus], None]] = None):
         self._probes = dict(probes)
+        self._on_status = on_status
         self._timeout = timeout_seconds
         self._interval = interval_seconds
         self._statuses: Dict[str, DependencyStatus] = {
@@ -80,6 +87,9 @@ class DependencyMonitor:
         for event in self._unavailable_events.values():
             event.set()                   # unknown = not available until the first check says otherwise
         self._check_requested = asyncio.Event()
+        if on_status is not None:
+            for status in self._statuses.values():
+                on_status(status)
 
     # --- queries (no I/O) ------------------------------------------------------------------
 
@@ -132,6 +142,8 @@ class DependencyMonitor:
     def _record(self, new: DependencyStatus) -> DependencyStatus:
         old = self._statuses[new.name]
         self._statuses[new.name] = new
+        if self._on_status is not None:
+            self._on_status(new)
         if new.available:
             self._available_events[new.name].set()
             self._unavailable_events[new.name].clear()

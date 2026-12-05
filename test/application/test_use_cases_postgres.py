@@ -84,11 +84,11 @@ async def test_search_resources_by_name_returns_partial_matches(search_resources
 async def test_search_resources_by_name_and_type(search_resources: SearchResources, reference_command_port_out: ReferenceCommandPortOut):
     token = uuid.uuid4().hex
     await _seed(reference_command_port_out, f"stock_{token}", "messaging")
-    await _seed(reference_command_port_out, f"stock_{token}_table", "database")
+    await _seed(reference_command_port_out, f"stock_{token}_table", "bbdd")
 
-    results = await search_resources.search_resources_by_name(token, DataUse.DB_TABLE)
+    results = await search_resources.search_resources_by_name(token, DataUse.BBDD)
 
-    assert [(r.name, r.competence) for r in results] == [(f"stock_{token}_table", "database")]
+    assert [(r.name, r.competence) for r in results] == [(f"stock_{token}_table", "bbdd")]
 
 
 @pytest.mark.asyncio
@@ -121,12 +121,14 @@ async def test_resource_created_by_the_use_case_can_be_found_by_name(create_mess
     token = uuid.uuid4().hex
     payload = MessagesRequestDTO(
         name=f"question_asked_{token}",
+        type="messaging",
+        type_data="json",
         description=["es_ES pregunta emitida", "en_US question emitted"],
-        fields_add=[DataField(name="question_id", type="uuid", description=["identificador"], validations=["mandatory"])],
+        resource=[DataField(name="question_id", type="uuid", description=["identificador"], validations=["mandatory"]).model_dump()],
     )
 
     created = await create_message_resource.create_message_resource(payload)
-    results = await search_resources.search_resources_by_name(f"ASKED_{token}", DataUse.ASYNC_MESSAGE)
+    results = await search_resources.search_resources_by_name(f"ASKED_{token}", DataUse.MESSAGING)
 
     assert len(results) == 1
     found = results[0]
@@ -136,7 +138,7 @@ async def test_resource_created_by_the_use_case_can_be_found_by_name(create_mess
     assert (found.competence, found.type_data) == (created.competence, created.type_data)
     # the event was recorded in the outbox in the same transaction (published later by the relay)
     assert await _pending_events(session_connect) == [
-        ResourceUpdatedEvent(resource=created, family=FamilyResource.DATAS, data_use=DataUse.ASYNC_MESSAGE)]
+        ResourceUpdatedEvent(resource=created, family=FamilyResource.COMUNICATION, data_use=DataUse.MESSAGING)]
 
 
 @pytest.mark.asyncio
@@ -150,7 +152,7 @@ async def test_failed_creation_leaves_neither_resource_nor_event(create_message_
 
     with pytest.raises(NotFoundException):
         await create_message_resource.create_message_resource(
-            MessagesRequestDTO(name=f"orphan_{uuid.uuid4().hex}", description=["d"]))
+            MessagesRequestDTO(name=f"orphan_{uuid.uuid4().hex}", type="messaging", type_data="json", description=["d"]))
 
     assert await _pending_events(session_connect) == []
 
@@ -161,8 +163,8 @@ async def test_apply_resource_update_replaces_the_stored_resource(apply_resource
                                                                   search_resources: SearchResources, session_connect):
     token = uuid.uuid4().hex
     await _seed(reference_command_port_out, f"ticket_{token}", "messaging")
-    await _seed(reference_command_port_out, f"ticket_{token}", "database")  # same name, other type: untouched
-    update = ResourceUpdate(name=f"ticket_{token}", data_use=DataUse.ASYNC_MESSAGE, description={"es_ES": "actualizado"},
+    await _seed(reference_command_port_out, f"ticket_{token}", "bbdd")  # same name, other type: untouched
+    update = ResourceUpdate(name=f"ticket_{token}", data_use=DataUse.MESSAGING, description={"es_ES": "actualizado"},
                             fields=[DataFieldResource(name="ticket_id", type="uuid", description={"es_ES": "pk"})])
 
     stored = await apply_resource_update.apply(update)
@@ -170,7 +172,7 @@ async def test_apply_resource_update_replaces_the_stored_resource(apply_resource
 
     assert stored.resource.description == {"es_ES": "actualizado"}
     assert (results["messaging"].description, results["messaging"].fields) == (update.description, update.fields)
-    assert results["database"].description != update.description
+    assert results["bbdd"].description != update.description
     assert await _pending_events(session_connect) == []  # applying an external update does not publish
 
 
@@ -185,6 +187,6 @@ async def test_apply_resource_update_unknown_or_ambiguous(apply_resource_update:
     await session_connect.commit()
 
     with pytest.raises(NotFoundException):
-        await apply_resource_update.apply(ResourceUpdate(name=f"missing_{token}", data_use=DataUse.ASYNC_MESSAGE, description={}, fields=[]))
+        await apply_resource_update.apply(ResourceUpdate(name=f"missing_{token}", data_use=DataUse.MESSAGING, description={}, fields=[]))
     with pytest.raises(ValidationException):
-        await apply_resource_update.apply(ResourceUpdate(name=f"dup_{token}", data_use=DataUse.ASYNC_MESSAGE, description={}, fields=[]))
+        await apply_resource_update.apply(ResourceUpdate(name=f"dup_{token}", data_use=DataUse.MESSAGING, description={}, fields=[]))

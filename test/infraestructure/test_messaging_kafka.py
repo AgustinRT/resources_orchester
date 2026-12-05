@@ -59,10 +59,10 @@ async def test_simply_kafka_producer(producer_port_out: ResourceEventPublisherPo
     """Resources published through the port really reach the broker (review D4)."""
     message_processed: int = 0
     data_message: DataResources = create_random_data_resources()
-    await producer_port_out.publish_resource_updated(data_message, FamilyResource.DATAS, DataUse.ASYNC_MESSAGE)
+    await producer_port_out.publish_resource_updated(data_message, FamilyResource.DATAS, DataUse.MESSAGING)
 
     data_message_2: DataResources = create_random_data_resources()
-    await producer_port_out.publish_resource_updated(data_message_2, FamilyResource.DATAS, DataUse.ASYNC_MESSAGE)
+    await producer_port_out.publish_resource_updated(data_message_2, FamilyResource.DATAS, DataUse.MESSAGING)
 
     list_names: list[str] = [data_message.name, data_message_2.name]
 
@@ -81,7 +81,7 @@ async def test_published_payload_contract(producer_port_out: ResourceEventPublis
     carries the family, the type and the full resource content (MessageResourcePayload).
     """
     resource = create_random_data_resources()
-    await producer_port_out.publish_resource_updated(resource, FamilyResource.DATAS, DataUse.DB_TABLE)
+    await producer_port_out.publish_resource_updated(resource, FamilyResource.DATAS, DataUse.BBDD)
 
     values = [message.value for message in consumer_container]
 
@@ -89,7 +89,7 @@ async def test_published_payload_contract(producer_port_out: ResourceEventPublis
     assert set(values[0]) == {"destination", "message_data"}
     message_data = values[0]["message_data"]
     assert message_data["family_resource"] == "datas"
-    assert message_data["type_resource"] == "DB_TABLE"
+    assert message_data["type_resource"] == "bbdd"
     assert message_data["source"] == resource.name
     assert message_data["content"]["description"] == resource.description
     assert message_data["content"]["fields"] == [field.model_dump() for field in resource.fields]
@@ -121,7 +121,7 @@ async def test_publish_with_broker_unreachable_raises_messaging_exception():
 
     started = time.perf_counter()
     with pytest.raises(MessagingException):
-        await producer.publish_resource_updated(create_random_data_resources(), FamilyResource.DATAS, DataUse.ASYNC_MESSAGE)
+        await producer.publish_resource_updated(create_random_data_resources(), FamilyResource.DATAS, DataUse.MESSAGING)
     assert time.perf_counter() - started < 10
 
     await producer.close()
@@ -137,7 +137,7 @@ async def test_send_failures_reported_by_kafka_raise_messaging_exception(produce
     resource.description = {"es_ES": "x" * (2 * 1024 * 1024)}
 
     with pytest.raises(MessagingException):
-        await producer_port_out.publish_resource_updated(resource, FamilyResource.DATAS, DataUse.ASYNC_MESSAGE)
+        await producer_port_out.publish_resource_updated(resource, FamilyResource.DATAS, DataUse.MESSAGING)
 
 
 @pytest.mark.asyncio
@@ -156,7 +156,7 @@ async def test_producer_reconnects_lazily_once_the_broker_is_reachable(kafka_con
         consumer = consumer_tester(kafka_container, settings.update_topic)
         try:
             resource = create_random_data_resources()
-            await producer.publish_resource_updated(resource, FamilyResource.DATAS, DataUse.ASYNC_MESSAGE)
+            await producer.publish_resource_updated(resource, FamilyResource.DATAS, DataUse.MESSAGING)
             assert [message.value["message_data"]["source"] for message in consumer] == [resource.name]
         finally:
             consumer.close()
@@ -192,7 +192,7 @@ class RecordingApplyResourceUpdate:
 
 def _update_message(resource: DataResources) -> dict:
     return MessageResourcePayload.from_data_resources(
-        {"family_destination": FamilyResource.DATAS, "resource_value": DataUse.ASYNC_MESSAGE}, resource).model_dump(mode="json")
+        {"family_destination": FamilyResource.DATAS, "resource_value": DataUse.MESSAGING}, resource).model_dump(mode="json")
 
 
 @pytest.mark.asyncio
@@ -221,7 +221,7 @@ async def test_consumer_applies_updates_through_the_use_case_and_stops_on_cancel
         assert use_case.applied, "the valid update must reach the use case"
         update = use_case.applied[0]
         assert (update.name, update.data_use, update.description, update.fields) == (
-            valid.name, DataUse.ASYNC_MESSAGE, valid.description, valid.fields)
+            valid.name, DataUse.MESSAGING, valid.description, valid.fields)
         assert all(u.name == valid.name for u in use_case.applied)  # poison/rejected never applied
         assert use_case.factory_calls >= 2  # one use case (session / UoW) per applicable message
         assert not task.done(), "poison and rejected messages must not stop the consumer"

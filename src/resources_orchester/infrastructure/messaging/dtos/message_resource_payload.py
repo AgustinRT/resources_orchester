@@ -57,7 +57,7 @@ class MessageResourcePayload(BaseModel):
             competence=data_resources.competence,   # Mapeo directo: DataResources.competence -> MessageContentPayload.competence
             process_apply=data_resources.process_apply, # Mapeo directo
             type_data=data_resources.type_data,       # Mapeo directo
-            fields=[x.model_dump() for x in data_resources.fields]             # Asumiendo que DataResources ya expone 'fields' como List[Dict]
+            fields=[x.model_dump(mode="json") for x in data_resources.fields]  # campos, SQL o contexto, como dicts JSON
         )
 
         # 2. Creamos el payload final con la información de cabecera y contenido
@@ -74,7 +74,7 @@ class MessageResourcePayload(BaseModel):
 
         content_payload = MessageContentPayload.model_validate(message['content'])
         family: FamilyResource = FamilyResource.DATAS if str(message['family_resource']) == "question" else FamilyResource.CONTEXT
-        type_resource: DataUse = DataUse.ASYNC_MESSAGE if str(message['type_resource']) == "MESSAGE" else DataUse.DB_TABLE
+        type_resource: DataUse = DataUse.MESSAGING if str(message['type_resource']) == "MESSAGE" else DataUse.BBDD
 
         return cls(
             family_resource=family, # Mapeo directo: Domain -> DTO

@@ -72,7 +72,7 @@ def _recording(mock, calls: List[str], name: str, return_value=None):
 
 
 def _stored(resource: DataResources, dictionary_id: int = 10) -> StoredDataResource:
-    return StoredDataResource(dictionary_id=dictionary_id, data_use=DataUse.ASYNC_MESSAGE, resource=resource)
+    return StoredDataResource(dictionary_id=dictionary_id, data_use=DataUse.MESSAGING, resource=resource)
 
 
 @pytest.fixture
@@ -115,11 +115,12 @@ def create_mock_messages_dto() -> MessagesRequestDTO:
     # Usamos el modelo real, pero llenando con datos mockeados.
     return MessagesRequestDTO(
                                 name="test_resource",
+                                type="messaging",
+                                type_data="json",
                                 description=["es_ES example", "en_US example"],
                                 process_apply_add=[],
                                 process_apply_del=[],
-                                fields_add=[],
-                                fields_del=[]
+                                resource=[]
                             )
 
 
@@ -136,7 +137,7 @@ async def test_create_message_resource_happy_path(calls, ports):
     """
     use_case, uow = _create_message_resource(calls, ports)
     payload = create_mock_messages_dto()
-    payload.fields_add.append(create_mock_data_field())
+    payload.resource.append(create_mock_data_field().model_dump())
 
     result = await use_case.create_message_resource(payload)
 
@@ -158,7 +159,7 @@ async def test_create_message_resource_records_the_event_in_the_outbox(calls, po
 
     _, _, event_outbox = ports
     event_outbox.add.assert_awaited_once_with(
-        ResourceUpdatedEvent(resource=result, family=FamilyResource.DATAS, data_use=DataUse.ASYNC_MESSAGE))
+        ResourceUpdatedEvent(resource=result, family=FamilyResource.COMUNICATION, data_use=DataUse.MESSAGING))
 
 
 @pytest.mark.asyncio
@@ -176,10 +177,9 @@ async def test_message_create_empty_fields_and_optional_data(calls, ports):
 
 @pytest.mark.asyncio
 async def test_create_message_resource_without_fields(calls, ports):
-    """fields_add es opcional: sin campos el recurso se crea igualmente (antes fallaba: 'NoneType' not iterable)."""
+    """resource es opcional: sin él el recurso se crea igualmente, sin campos."""
     use_case, uow = _create_message_resource(calls, ports)
-    payload = create_mock_messages_dto()
-    payload.fields_add = None
+    payload = MessagesRequestDTO(name="test_resource", type="messaging", type_data="json", description=["es_ES d"])
 
     result = await use_case.create_message_resource(payload)
 
@@ -244,7 +244,7 @@ def _apply_resource_update(calls, matches):
 
     async def update(dictionary_id, resource):
         calls.append("update_reference")
-        return StoredDataResource(dictionary_id=dictionary_id, data_use=DataUse.ASYNC_MESSAGE, resource=resource)
+        return StoredDataResource(dictionary_id=dictionary_id, data_use=DataUse.MESSAGING, resource=resource)
     reference_command.update_data_dictionary_reference.side_effect = update
 
     uow = FakeUnitOfWork(calls)
@@ -253,7 +253,7 @@ def _apply_resource_update(calls, matches):
     return use_case, uow, reference_query
 
 
-UPDATE = ResourceUpdate(name="orders", data_use=DataUse.ASYNC_MESSAGE, description={"es_ES": "nueva"},
+UPDATE = ResourceUpdate(name="orders", data_use=DataUse.MESSAGING, description={"es_ES": "nueva"},
                         fields=[DataFieldResource(name="id", type="uuid", description={"es_ES": "pk"})])
 CURRENT = DataResources(name="orders", description={"es_ES": "vieja"}, competence="messaging", type_data="json", fields=[])
 
@@ -264,7 +264,7 @@ async def test_apply_resource_update_replaces_description_and_fields(calls):
 
     stored = await use_case.apply(UPDATE)
 
-    reference_query.get_data_dictionary_by_name.assert_awaited_once_with("orders", DataUse.ASYNC_MESSAGE)
+    reference_query.get_data_dictionary_by_name.assert_awaited_once_with("orders", DataUse.MESSAGING)
     assert stored.dictionary_id == 7
     assert stored.resource.name == "orders" and stored.resource.competence == "messaging"
     assert (stored.resource.description, stored.resource.fields) == (UPDATE.description, UPDATE.fields)
@@ -299,7 +299,7 @@ async def test_update_message_resource_happy_path():
     TEST HAPPY PATH: Verifica que la actualización de un mensaje es procesada y devuelve el dominio actualizado.
     """
     payload = create_mock_messages_dto()
-    payload.fields_add.append(create_mock_data_field())
+    payload.resource.append(create_mock_data_field().model_dump())
     resource_name = "test_resource"
 
     result = await UpdateMessageResource().update_message_resource(resource_name, payload)

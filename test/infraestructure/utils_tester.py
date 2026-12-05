@@ -5,6 +5,7 @@ from random import choice
 import random
 import uuid
 
+from resources_orchester.domain.enum.data_use import DataUse
 from resources_orchester.domain.model.data_field_resource import DataFieldResource
 from resources_orchester.domain.model.data_resources import DataResources
 
@@ -27,7 +28,7 @@ def create_random_data_resources() -> DataResources:
         name = f"data_{choice(['foo', 'bar', 'spanish_inquisition'])}_{str(uuid.uuid4())[:8]}",
         type_data = choice(possible_types),
         description = descriptions,
-        competence = choice(["messaging", "restAPI", "persistence", "servers"]),
+        competence = choice([data_use.value for data_use in DataUse]),     # the competence is a work area (DataUse)
         process_apply = [choice(possible_process) for _ in range(random.randint(0, 2))],
         fields = fields_usable
     )

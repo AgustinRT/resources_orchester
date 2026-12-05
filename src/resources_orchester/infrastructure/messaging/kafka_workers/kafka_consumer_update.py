@@ -10,7 +10,6 @@ from pydantic import ValidationError
 
 from resources_orchester.application.ports.inbound.apply_resource_update_port_in import ApplyResourceUpdatePortIn
 from resources_orchester.domain.exception.domain_exceptions import DomainException
-from resources_orchester.domain.model.data_field_resource import DataFieldResource
 from resources_orchester.domain.model.resource_update import ResourceUpdate
 from resources_orchester.infrastructure.bootstrap.settings import KafkaSettings
 from resources_orchester.infrastructure.messaging.dtos.message_resource_payload import MessageResourcePayload
@@ -27,7 +26,7 @@ def to_resource_update(payload: MessageResourcePayload) -> ResourceUpdate:
         name=payload.source,
         data_use=payload.type_resource,
         description=payload.content.description,
-        fields=[DataFieldResource.model_validate(field) for field in payload.content.fields],
+        fields=payload.content.fields,      # validated by ResourceUpdate: each entry as the kind it is
     )
 
 

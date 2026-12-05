@@ -1,7 +1,7 @@
 from pydantic import BaseModel, Field
 from typing import List, Dict, Optional
 
-from resources_orchester.domain.model.data_field_resource import DataFieldResource
+from resources_orchester.domain.model.resource_field import ResourceField
 
 class DataResources(BaseModel):
     """
@@ -13,4 +13,5 @@ class DataResources(BaseModel):
     competence: str = Field(..., description="Tipo de competencia donde será usado el dato (ej: mensajes kafka).")
     process_apply: Optional[List[str]] = Field(None, description="Lista opcional de procesos a los que se puede asociar este dato.")
     type_data: str = Field(..., description="Referencia a la estructura de datos recibida por la aplicación (ej: 'json', 'byte[]', 'dbRow').")
-    fields: List[DataFieldResource] = Field(..., description="Definición explicativa y estructural interna del dato.")
+    fields: List[ResourceField] = Field(..., description="Contenido del recurso: campos de datos (DataFieldResource), código SQL "
+                                                        "(RelationalDataResource) y/o documentos de contexto (ContextDataResource).")

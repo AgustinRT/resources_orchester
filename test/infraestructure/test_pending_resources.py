@@ -24,8 +24,8 @@ from resources_orchester.infrastructure.bootstrap.settings import (
 from test.infraestructure.app_tester import build_test_app, client_for
 from test.infraestructure.test_degraded_mode import _unconfigured_database, _unreachable_database, _unreachable_kafka
 
-PAYLOAD = {"name": "orders_topic", "description": ["es_ES pedidos", "en_US orders"], "process_apply_add": ["billing"],
-           "fields_add": [{"name": "order_id", "type": "uuid", "description": ["identificador"]}]}
+PAYLOAD = {"name": "orders_topic", "type": "messaging", "type_data": "json", "description": ["es_ES pedidos", "en_US orders"],
+           "process_apply_add": ["billing"], "resource": [{"name": "order_id", "type": "uuid", "description": ["identificador"]}]}
 FILE_NAME = re.compile(r"^orders_topic_\d{8}T\d{6}\.\d{6}Z(_\d+)?\.json$")
 
 
@@ -86,7 +86,7 @@ async def test_invalid_requests_are_still_rejected_and_write_nothing(tmp_path):
             response = await client.post(app.url_path_for("create_message_resource_endpoint", id_user="u1"),
                                          json={"name": "no_description"})
 
-    assert response.status_code == 422
+    assert response.status_code == 400
     assert _files(tmp_path) == []
 
 

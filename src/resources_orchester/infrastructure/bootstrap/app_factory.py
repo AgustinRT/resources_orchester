@@ -6,7 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.exception_handlers import http_exception_handler
 from sqlalchemy.exc import OperationalError
 
-from resources_orchester.infrastructure.api_router.router import build_router
+from resources_orchester.infrastructure.api_router.router import build_router, remove_unused_validation_responses
 from resources_orchester.infrastructure.bootstrap.dependencies import database_unavailable
 from resources_orchester.infrastructure.bootstrap.dependency_monitor import DependencyMonitor
 from resources_orchester.infrastructure.bootstrap.lifespan import lifespan
@@ -30,6 +30,16 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     )
     app.state.settings = settings
     app.include_router(build_router(settings.api))
+
+    generate_openapi = app.openapi
+
+    def openapi() -> dict:
+        """FastAPI's schema (built once and cached), without the 422 of the routes that answer 400 instead."""
+        if app.openapi_schema is None:
+            app.openapi_schema = remove_unused_validation_responses(generate_openapi())
+        return app.openapi_schema
+
+    app.openapi = openapi  # type: ignore[method-assign]
 
     @app.get("/")
     async def root():

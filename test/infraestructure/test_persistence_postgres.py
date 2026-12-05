@@ -76,21 +76,21 @@ async def test_get_data_dictionary_by_use(reference_command_port_out: ReferenceC
     resource_db.competence ="database"
     await reference_command_port_out.save_data_dictionary_reference(resource_db)
 
-    resource_rest.competence ="rest"
+    resource_rest.competence ="contract_http"
     await reference_command_port_out.save_data_dictionary_reference(resource_rest)
 
-    # 1. Test con DataUse.DB_TABLE
-    results_db = await reference_query_port_out.get_data_dictionary_by_use(DataUse.DB_TABLE)
-    assert len(results_db) == 1, f"Expected one result for DB_TABLE, but got {len(results_db)}"
+    # 1. Test con DataUse.BBDD
+    results_db = await reference_query_port_out.get_data_dictionary_by_use(DataUse.BBDD)
+    assert len(results_db) == 1, f"Expected one result for BBDD, but got {len(results_db)}"
     assert results_db[0].resource.description == resource_db.description
 
-    # 2. Test con DataUse.REST_OBJ
-    results_rest = await reference_query_port_out.get_data_dictionary_by_use(DataUse.REST_OBJ)
-    assert len(results_rest) == 1, f"Expected one result for REST_OBJ, but got {len(results_rest)}"
+    # 2. Test con DataUse.CONTRACT_HTTP
+    results_rest = await reference_query_port_out.get_data_dictionary_by_use(DataUse.CONTRACT_HTTP)
+    assert len(results_rest) == 1, f"Expected one result for CONTRACT_HTTP, but got {len(results_rest)}"
     assert results_rest[0].resource.description == resource_rest.description
 
     # 3. Test con un DataUse que no tiene registros (limpieza de prueba)
-    dummy_use = DataUse.ASYNC_MESSAGE  # Esto requiere manejo avanzado del Enum o asumir el error esperado
+    dummy_use = DataUse.MESSAGING  # Esto requiere manejo avanzado del Enum o asumir el error esperado
     results_none = await reference_query_port_out.get_data_dictionary_by_use(dummy_use)
     assert len(results_none) == 0, "Expected no results for a non-existent data use."
 
@@ -183,12 +183,12 @@ async def test_search_by_name_partial_and_case_insensitive(reference_command_por
 async def test_search_by_name_filters_by_data_use(reference_command_port_out: ReferenceCommandPortOut, resource_query_port_out: ResourceQueryPortOut):
     """El filtro por tipo (DataUse) restringe los resultados; sin filtro se devuelven todos los tipos."""
     token = uuid.uuid4().hex
-    await _save_named(reference_command_port_out, f"msg_{token}", competence="messaging")   # ASYNC_MESSAGE
-    await _save_named(reference_command_port_out, f"tbl_{token}", competence="database")    # DB_TABLE
-    await _save_named(reference_command_port_out, f"api_{token}", competence="rest")        # REST_OBJ
+    await _save_named(reference_command_port_out, f"msg_{token}", competence="messaging")   # MESSAGING
+    await _save_named(reference_command_port_out, f"tbl_{token}", competence="database")    # BBDD (legacy draft competence)
+    await _save_named(reference_command_port_out, f"api_{token}", competence="contract_http")  # CONTRACT_HTTP
 
-    only_tables = await resource_query_port_out.search_data_resources_by_name(token, DataUse.DB_TABLE)
-    only_messages = await resource_query_port_out.search_data_resources_by_name(token, DataUse.ASYNC_MESSAGE)
+    only_tables = await resource_query_port_out.search_data_resources_by_name(token, DataUse.BBDD)
+    only_messages = await resource_query_port_out.search_data_resources_by_name(token, DataUse.MESSAGING)
     all_types = await resource_query_port_out.search_data_resources_by_name(token)
 
     assert [r.name for r in only_tables] == [f"tbl_{token}"]
@@ -225,7 +225,7 @@ async def test_search_by_name_treats_like_wildcards_literally(reference_command_
 async def test_search_by_name_maps_record_to_domain_model(reference_command_port_out: ReferenceCommandPortOut, resource_query_port_out: ResourceQueryPortOut):
     """El puerto devuelve modelos de dominio completos (no entidades ORM), reconstruidos a partir del registro."""
     token = uuid.uuid4().hex
-    saved = await _save_named(reference_command_port_out, f"db_{token}", competence="database")
+    saved = await _save_named(reference_command_port_out, f"db_{token}", competence="bbdd")
 
     results = await resource_query_port_out.search_data_resources_by_name(token)
 
@@ -235,7 +235,7 @@ async def test_search_by_name_maps_record_to_domain_model(reference_command_port
     assert found.name == saved.name
     assert found.description == saved.description
     assert found.fields == saved.fields
-    assert (found.competence, found.type_data) == ("database", "dbRow")
+    assert (found.competence, found.type_data) == ("bbdd", "sql")     # competence = DataUse; type_data = its default
 
 
 
@@ -255,12 +255,12 @@ async def test_reference_adapter_returns_domain_models(reference_command_port_ou
     application = await application_query_port_out.get_application(1)
     assert application is not None
     link = await reference_command_port_out.save_data_reference_application(stored, application)
-    by_use = await reference_query_port_out.get_data_dictionary_by_use(DataUse.DB_TABLE)
+    by_use = await reference_query_port_out.get_data_dictionary_by_use(DataUse.BBDD)
 
     assert isinstance(stored, StoredDataResource) and isinstance(application, Application)
     assert isinstance(link, ResourceApplicationLink)
     assert (link.dictionary_id, link.application_id) == (stored.dictionary_id, application.application_id)
-    assert stored.data_use == DataUse.DB_TABLE
+    assert stored.data_use == DataUse.BBDD
     assert (stored.resource.name, stored.resource.description, stored.resource.fields) == (resource.name, resource.description, resource.fields)
     assert [s.dictionary_id for s in by_use] == [stored.dictionary_id]
 
@@ -274,10 +274,10 @@ async def test_update_data_dictionary_reference_replaces_the_resource(reference_
     replacement.competence = "database"
 
     updated = await reference_command_port_out.update_data_dictionary_reference(stored.dictionary_id, replacement)
-    by_use = await reference_query_port_out.get_data_dictionary_by_use(DataUse.DB_TABLE)
+    by_use = await reference_query_port_out.get_data_dictionary_by_use(DataUse.BBDD)
 
     assert updated.dictionary_id == stored.dictionary_id
-    assert updated.data_use == DataUse.DB_TABLE
+    assert updated.data_use == DataUse.BBDD
     assert (updated.resource.name, updated.resource.description, updated.resource.fields) == (
         replacement.name, replacement.description, replacement.fields)
     assert [s.resource.name for s in by_use] == [replacement.name]
@@ -309,3 +309,26 @@ async def test_application_adapter_returns_domain_models_or_none(application_que
     assert [a.name for a in all_applications] == ["MS_listener_question", "MS_producer_question"]
     assert await application_query_port_out.get_application_by_name("unknown_application") is None
     assert await application_query_port_out.get_application(999_999) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resource_type, type_data", [("bbdd", "sql"), ("technical_context", "md"),
+                                                      ("template_visual", "html/md"), ("contract_http", "json")])
+async def test_every_kind_of_content_round_trips_through_the_database(reference_command_port_out: ReferenceCommandPortOut,
+                                                                      resource_query_port_out: ResourceQueryPortOut,
+                                                                      resource_type, type_data):
+    """The JSONB column keeps SQL / context / field entries; the DataUse column keeps the work area."""
+    from test.domain.resource_type_spec import SPEC_FIELD_MODEL, entry_for
+    from resources_orchester.application.use_cases.mappers import resource_to_domain
+
+    token = uuid.uuid4().hex
+    data_use = DataUse(resource_type)
+    resource = DataResources(name=f"kind_{token}", description={"es_ES": "d"}, competence=resource_type, type_data=type_data,
+                             fields=resource_to_domain(data_use, [entry_for(resource_type), entry_for(resource_type)]))
+
+    stored = await reference_command_port_out.save_data_dictionary_reference(resource)
+    [found] = await resource_query_port_out.search_data_resources_by_name(token, data_use)
+
+    assert stored.data_use == data_use
+    assert found == resource
+    assert [type(entry) for entry in found.fields] == [SPEC_FIELD_MODEL[resource_type]] * 2

@@ -33,7 +33,7 @@ def mock_resource_manager(app: FastAPI):
     """
     Fixture que simula (mockea) completamente la dependencia del servicio y la inyecta en la
     aplicación con dependency_overrides. Es autouse: sin override, FastAPI resolvería las
-    dependencias reales (PostgreSQL y Kafka) incluso en los tests de validación (422/404).
+    dependencias reales (PostgreSQL y Kafka) incluso en los tests de validación (400/404).
     """
     mock_service = AsyncMock()
     app.dependency_overrides[get_create_message_resource] = lambda: mock_service
@@ -51,10 +51,11 @@ async def test_e2e_happy_path_create_message_resource(app, mock_resource_manager
     payload = {
         "name": "new_kafka_topic",
         "description": ["es_ES test topic", "en_US test topic"],
+        "type": "messaging",
+        "type_data": "json",
         "process_apply_add": ["processing_a"],
         "process_apply_del": [],
-        "fields_add": [{"name": "key", "type": "str", "description": ["Key field"]}],
-        "fields_del": []
+        "resource": [{"name": "key", "type": "str", "description": ["Key field"]}]
     }
 
     # --- MOCKING LA RESPUESTA EXITOSA DEL SERVICIO ---
@@ -89,7 +90,8 @@ async def test_e2e_happy_path_create_message_resource(app, mock_resource_manager
     mock_resource_manager.create_message_resource.assert_awaited_once()
     sent_dto = mock_resource_manager.create_message_resource.await_args.args[0]
     assert sent_dto.name == "new_kafka_topic"
-    assert sent_dto.fields_add[0].description == ["Key field"]
+    assert (sent_dto.type.value, sent_dto.type_data.value) == ("messaging", "json")
+    assert sent_dto.resource == [{"name": "key", "type": "str", "description": ["Key field"]}]
 
 
 @pytest.mark.asyncio
@@ -103,11 +105,11 @@ async def test_e2e_error_business_failure(app, mock_resource_manager):
     payload = {
         "name": "failing_topic",
         "description": ["es_ES test topic", "en_US test topic"],
-        # ... (el resto de los campos)
+        "type": "messaging",
+        "type_data": "json",
         "process_apply_add":[],
         "process_apply_del":[],
-        "fields_add":[],
-        "fields_del":[]
+        "resource":[]
     }
 
     # --- MOCKING EL FALLO DE NEGOCIO EN EL SERVICIO ---
@@ -141,7 +143,9 @@ async def test_e2e_error_validation_failure(app, mock_resource_manager):
     # Payload enviado sin el campo 'description', que es obligatorio en el DTO.
     malformed_payload = {
         "name": "incomplete",
-        # Falta la descripción, forzando un error 422 de Pydantic/FastAPI.
+        "type": "messaging",
+        "type_data": "json",
+        # Falta la descripción: el endpoint responde 400 (Bad Request) con el campo en 'errors'.
         "process_apply_add": [] 
     }
 
@@ -152,7 +156,7 @@ async def test_e2e_error_validation_failure(app, mock_resource_manager):
         )
 
     # Assertions de Respuesta (HTTP Level Check)
-    assert response.status_code == 422 # Código estándar para errores de validación de entrada DTO.
+    assert response.status_code == 400 # Petición no válida: el endpoint de creación responde Bad Request.
     data = response.json()
     
     # Verificación del mensaje de error de Pydantic/FastAPI.
@@ -164,7 +168,7 @@ async def test_e2e_error_validation_failure(app, mock_resource_manager):
 async def test_e2e_path_param_missing(app, mock_resource_manager):
     """TEST EDGE CASE: Verifica que el endpoint falle si falta un parámetro path obligatorio."""
     # Intentamos enviar la petición sin especificar {id_user} en la URL.
-    payload = {"name": "test", "description": ["ok"], "process_apply_add":[], "process_apply_del":[], "fields_add": [], "fields_del": []}
+    payload = {"name": "test", "type": "messaging", "type_data": "json", "description": ["ok"], "process_apply_add":[], "process_apply_del":[], "resource": []}
 
     async with _client(app) as client:
         response = await client.post(
@@ -183,7 +187,7 @@ async def test_e2e_messaging_unavailable_returns_503(app, mock_resource_manager)
     TEST ERROR HANDLING E2E: si Kafka no está disponible el servicio lanza MessagingException;
     no es un error del cliente, así que el endpoint responde 503 (y la transacción se revierte).
     """
-    payload = {"name": "topic_without_broker", "description": ["es_ES d", "en_US d"], "fields_add": []}
+    payload = {"name": "topic_without_broker", "type": "messaging", "type_data": "json", "description": ["es_ES d", "en_US d"], "resource": []}
     mock_resource_manager.create_message_resource = AsyncMock(side_effect=MessagingException("Kafka no disponible"))
 
     async with _client(app) as client:
@@ -199,7 +203,7 @@ async def test_e2e_persistence_failure_returns_500(app, mock_resource_manager):
     TEST ERROR HANDLING E2E (review D2): si la transacción no se puede confirmar, el caso de uso lanza
     PersistenceException y el endpoint responde 500 (error del servidor): nunca 201 ni 400.
     """
-    payload = {"name": "not_committed", "description": ["es_ES d", "en_US d"], "fields_add": []}
+    payload = {"name": "not_committed", "type": "messaging", "type_data": "json", "description": ["es_ES d", "en_US d"], "resource": []}
     mock_resource_manager.create_message_resource = AsyncMock(side_effect=PersistenceException("commit rejected"))
 
     async with _client(app) as client:

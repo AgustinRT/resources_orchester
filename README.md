@@ -117,9 +117,74 @@ The project follows a "Real Integration" approach:
     Nothing to do when adding a test: use the container fixtures and it is classified as a Docker test. CI runs the same command on every push and pull request (`.github/workflows/tests.yml`).
 *   Static checks (also in CI, configured in `pyproject.toml`): `uv run lint-imports` enforces the hexagonal dependency rules (infrastructure → application → domain, no frameworks in domain/application, no `src.` imports) and `uv run mypy` type-checks the package, including that every adapter matches the port it implements.
 ```
+## 4.5. Creating resources: request body (`MessagesRequestDTO`)
+
+`POST /v1/resources/{id_user}/messages/create` accepts every kind of resource. The body (documented in `/docs` and
+`/openapi.json`, with valid and invalid examples) is:
+
+| Field | Type | Rules | Becomes |
+|-------|------|-------|---------|
+| `name` | string | **required**, 1-150 chars after trimming | `DataResources.name` |
+| `type` | `DataUse` | **required**: `messaging`, `bbdd`, `contract_http`, `functional_context`, `technical_context`, `template_code`, `template_visual` | `DataResources.competence` |
+| `type_data` | enum | **required**, must be valid for `type` (table below) | `DataResources.type_data` |
+| `description` | list of strings | **required** (first item: `es_ES`, last item: `en_US`) | `DataResources.description` |
+| `process_apply_add` / `process_apply_del` | list of strings | optional | |
+| `resource` | list of objects | optional (default `[]`); every entry is the model of `type` (table below) | `DataResources.fields` |
+
+One table drives everything (`TYPE_RULES` in `domain/model/resource_type_rules.py`): request validation, building the
+`DataResources`, the family of the published event, reading resources back from the database and this documentation
+(also machine-readable in the OpenAPI schema: `x-valid-type-data`, `x-resource-entry-by-type`).
+
+| `type` (`DataUse`) | valid `type_data` | `resource` entries (`fields`) | event `FamilyResource` |
+|--------------------|-------------------|-------------------------------|------------------------|
+| `messaging` | `json` | `DataFieldResource`: `name`, `type`, `description` (list of strings), `validations` (optional) | `COMUNICATION` (`communication`) |
+| `contract_http` | `json` | `DataFieldResource` | `COMUNICATION` |
+| `bbdd` | `sql`, `json` | `RelationalDataResource`: `name`, `type_command` (`create`/`alter`/`function`), `description`, `sql` | `DATAS` (`datas`) |
+| `functional_context` | `md` | `ContextDataResource`: `name`, `type_context` (`technic`/`functional`/`code`/`visual`), `description`, `context` | `CONTEXT` (`context`) |
+| `technical_context` | `md` | `ContextDataResource` | `CONTEXT` |
+| `template_code` | `md` | `ContextDataResource` | `CONTEXT` |
+| `template_visual` | `html/md` (one value) | `ContextDataResource` | `CONTEXT` |
+
+**Invalid requests answer `400 Bad Request`** (this endpoint only; the others keep FastAPI's `422`), before
+anything is stored or published, listing every problem:
+
+```json
+{"detail": {"message": "Petición no válida; el recurso no se ha creado.",
+            "detalle": "name: Field required | type_data: type_data 'sql' no es válido para type 'technical_context'. ...",
+            "errors": [{"field": "name", "message": "Field required"},
+                       {"field": "type_data", "message": "type_data 'sql' no es válido para type 'technical_context'. Combinaciones válidas: ..."}]}}
+```
+
+That covers: missing/blank `name`; missing or unknown `type`; missing `type_data` or not valid for `type`; a
+`resource` entry that is not the model of `type` (the message names the expected model and its keys, e.g.
+`resource[0] no es un RelationalDataResource válido (type 'bbdd' requiere las claves name, type_command, description, sql): ...`);
+unknown fields (including the removed `fields_add` / `fields_del`); a body that is not a JSON object.
+
+```jsonc
+// 201/202: a SQL resource
+{"name": "orders_table", "type": "bbdd", "type_data": "sql", "description": ["es_ES tabla de pedidos"],
+ "resource": [{"name": "create_orders", "type_command": "create", "description": "Crea la tabla de pedidos.",
+               "sql": "CREATE TABLE orders (id BIGINT PRIMARY KEY);"}]}
+// 400: technical_context only allows md
+{"name": "foo_resource", "type": "technical_context", "type_data": "sql", "description": ["es_ES d"]}
+```
+
+**Content of a resource (`DataResources.fields`):** each entry is one of the three domain models
+(`domain/model/resource_field.py`), chosen by its keys when it comes as JSON (database, pending files, Kafka):
+`sql`/`type_command` -> `RelationalDataResource`, `context`/`type_context` -> `ContextDataResource`, anything else ->
+`DataFieldResource`. SQL and documents are kept exactly as sent.
+
+> **Stored resources:** PostgreSQL keeps the `DataUse` (column `data_use_dictionay`, enum `data_use` with the member
+> names `MESSAGING`, `BBDD`, ...) and the content (JSONB). Reading a resource back, `competence` is its `DataUse` and
+> `type_data` the one valid for it; `bbdd` admits two, so a `bbdd`/`json` resource reads back as `bbdd`/`sql`.
+> **Existing databases** must run `database/migrations/004_data_use_work_areas.sql` (renames `ASYNC_MESSAGE` ->
+> `MESSAGING`, `DB_TABLE` -> `BBDD`, `REST_OBJ` -> `CONTRACT_HTTP`, adds the context/template values and translates
+> the events still waiting in the outbox). **Kafka consumers**: `type_resource` now carries the `DataUse` values
+> (`messaging`, `bbdd`...) and `family_resource` follows the table above (messaging resources were `datas`).
+
 ## 5. Resource Search
 
-`GET /v1/resources/search?name=<fragment>&type=<ASYNC_MESSAGE|DB_TABLE|REST_OBJ>` returns the persisted
+`GET /v1/resources/search?name=<fragment>&type=<messaging|bbdd|contract_http|functional_context|technical_context|template_code|template_visual>` returns the persisted
 resources whose name contains `name` (case-insensitive partial match; `%` and `_` are matched literally),
 optionally filtered by `type`. It always returns a list (`[]` when nothing matches).
 
@@ -129,6 +194,7 @@ The flow follows the same hexagonal layering: router → `SearchResources.search
 > **Schema change:** resource names are now stored in `data_dict_registry.name_data`. New databases get
 > the column from `database/init.sql`. Existing databases (e.g. a populated `./data_store` volume) must run
 > `database/migrations/001_add_name_data_to_data_dict_registry.sql` (and `002_create_event_outbox.sql`, see section 7,
+> `004_data_use_work_areas.sql`, see section 4.5,
 > and `003_create_resource_user_access.sql`, see section 8).
 
 See [`docs/dependency_injection_review.md`](docs/dependency_injection_review.md) for the dependency
@@ -149,6 +215,7 @@ dotenv files, which are located relative to the package (the working directory d
 | Embeddings (AI model) | `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `EMBEDDING_API_KEY` (env only, never in the file), `EMBEDDING_BASE_URL`, `EMBEDDING_TIMEOUT_SECONDS` | `src/resources_orchester/infrastructure/persistence/embeddings/.env.embedding` |
 | Dependency checks (section 9) | `HEALTH_CHECK_TIMEOUT_SECONDS` (default `5`), `HEALTH_RECHECK_INTERVAL_SECONDS` (default `10`) | none (env vars or defaults) |
 | Pending resources (section 9) | `PENDING_RESOURCES_DIR` (default `src/temp_resource/persist_pending`; a relative path is taken from the project root) | none (env vars or defaults) |
+| Pending messages (section 9) | `PENDING_MESSAGES_DIR` (default `src/temp_resource/message_pending`; a relative path is taken from the project root) | none (env vars or defaults) |
 
 Run locally with `uv run fastapi dev src/main.py` (or `uv run uvicorn src.main:app`).
 
@@ -285,7 +352,7 @@ and logs each status change once.
 | Dependency down | What keeps working | Fallback |
 |-----------------|--------------------|----------|
 | PostgreSQL (unreachable, or `POSTGRES_USER/PASSWORD/DB` not set) | `/`, `/health`, `/docs`, **creating resources** (alternative persistence, below) | Queries and the other endpoints that need the database answer **503** right away (`Retry-After` header, body `{"detail": {"success": false, "message", "detalle"}}`) instead of hanging or failing with a 500. The outbox relay pauses (no error every poll) and the Kafka consumer **holds** incoming updates until the database is back, so they are applied rather than discarded. |
-| Kafka | everything | Resources are still created (`201`); their events wait in the transactional outbox and are published when Kafka is back (section 7). The producer connects on the first publish. The **Kafka listener** (update consumer) is **deactivated** while the broker is not reachable: one `Kafka listener DEACTIVATED` warning instead of a connection retry (and aiokafka `ERROR` lines) every few seconds. It is activated again automatically when the broker becomes reachable. |
+| Kafka | everything | The server-wide flag `app.state.kafka_available` is `False`. Resources are still created (`201`); their events wait in the transactional outbox and are published when Kafka is back (section 7), and the message of each new resource is also written to a file (alternative messaging, below). The producer connects on the first publish. The **Kafka listener** (update consumer) is **deactivated** while the broker is not reachable: one `Kafka listener DEACTIVATED` warning instead of a connection retry (and aiokafka `ERROR` lines) every few seconds. It is activated again automatically when the broker becomes reachable. |
 
 ### Alternative persistence: creating resources without the database
 
@@ -308,6 +375,39 @@ e.g.   src/temp_resource/persist_pending/messaging/json/orders_topic_20261127T23
   and timestamp: `_1`, `_2`... suffix). If the file cannot be written the client gets `500`.
 * Layers: `PendingResourceStorePortOut` (application port) ← `FilePendingResourceStore`
   (`infrastructure/persistence/pending/`). The generated files are ignored by git.
+
+### Alternative messaging: creating resources without the Kafka broker
+
+Whether the broker is available is kept in the **global flag `app.state.kafka_available`**: the dependency monitor
+updates it on every Kafka check (it is `False` from startup until a check reaches the broker, and again as soon as
+the broker is lost; `/health` shows the same status). It is read once per request. While it is `False`,
+`POST /v1/resources/{id_user}/messages/create` also keeps the **message** of the new resource in a file, **whether the
+resource was persisted in the database (`201`) or kept as pending because the database is down too (`202`)**:
+
+```text
+src/temp_resource/message_pending/<MessageResourcePayload.source>_<timestamp>.json
+e.g.   src/temp_resource/message_pending/orders_topic_20261127T232335.260114Z.json
+```
+
+* The content is the `MessageResourcePayload` built from the working `DataResources` (exactly the `message_data` the
+  Kafka producer sends; read it back with `MessageResourcePayload.model_validate_json(path.read_text())`). `source` is
+  the resource name; the timestamp is the processing time in UTC (`YYYYMMDDTHHMMSS.ffffffZ`).
+* The message is written only **after** the resource was kept (committed, or written as pending): a request that
+  fails (`400`, `500`...) writes no message. If the message file cannot be written, the error is logged and the
+  request still succeeds, because the resource is already stored and a failure would make the client create it twice.
+* Same file guarantees as the pending resources: sanitized names, atomic writes, `_1`, `_2`... suffix instead of
+  overwriting. Sending the files to Kafka later is not automatic yet. With the database up, the event is **also**
+  in the outbox and is published when Kafka is back, so the file is a copy of a message that will be delivered anyway.
+* Layers: `PendingMessageStorePortOut` (application port) ← `FilePendingMessageStore`
+  (`infrastructure/messaging/pending/`). The generated files are ignored by git.
+
+Try it in a sandbox (no broker, no database): start the server, then
+
+```bash
+curl -X POST localhost:8000/v1/resources/jdoe/messages/create -H 'Content-Type: application/json' \
+     -d '{"name": "orders_topic", "type": "messaging", "type_data": "json", "description": ["es_ES pedidos"]}'
+ls src/temp_resource/message_pending/            # orders_topic_<timestamp>.json
+```
 
 **Recovery needs no restart**: as soon as a check succeeds, the gate opens, the relay resumes, the
 Kafka listener is activated and the consumer applies the held messages. If a dependency fails *between*

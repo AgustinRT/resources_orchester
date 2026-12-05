@@ -6,7 +6,7 @@ import logging
 from fastapi import FastAPI
 
 from resources_orchester.infrastructure.bootstrap.dependencies import build_apply_resource_update_factory
-from resources_orchester.infrastructure.bootstrap.dependency_monitor import KAFKA, POSTGRES, DependencyMonitor
+from resources_orchester.infrastructure.bootstrap.dependency_monitor import KAFKA, POSTGRES, DependencyMonitor, DependencyStatus
 from resources_orchester.infrastructure.bootstrap.settings import Settings
 from resources_orchester.infrastructure.messaging.kafka_health import ping_kafka, report_connection_errors
 from resources_orchester.infrastructure.messaging.kafka_workers.kafka_consumer_update import KafkaUpdateConsumerService
@@ -64,6 +64,18 @@ async def _run_kafka_listener_while_broker_is_reachable(consumer: KafkaUpdateCon
             await asyncio.sleep(settings.kafka.consumer_retry_backoff_seconds)
 
 
+def _kafka_available_flag(app: FastAPI):
+    """
+    Keeps the server-wide flag ``app.state.kafka_available`` ("is the Kafka broker available?") equal to
+    the Kafka status of the dependency monitor: it is updated by the monitor on every Kafka check, so it
+    is False from startup until a check reaches the broker and whenever the broker is lost afterwards.
+    """
+    def update(status: DependencyStatus) -> None:
+        if status.name == KAFKA:
+            app.state.kafka_available = status.available
+    return update
+
+
 def _log_startup_status(monitor: DependencyMonitor) -> None:
     for status in monitor.snapshot().values():
         if status.available:
@@ -75,7 +87,8 @@ def _log_startup_status(monitor: DependencyMonitor) -> None:
                        "Kafka consumer wait for it; it is re-checked in background and used as soon as it is back")
     if not monitor.is_available(KAFKA):
         logger.warning("DEGRADED MODE: Kafka is down; resources are still created and their events wait in the "
-                       "outbox until it is back (the producer connects on the first publish); the Kafka listener "
+                       "outbox until it is back (the producer connects on the first publish); the message of every "
+                       "resource created meanwhile is written to the pending-messages folder; the Kafka listener "
                        "is deactivated until the broker is reachable")
 
 
@@ -99,6 +112,7 @@ async def lifespan(app: FastAPI):
                 KAFKA: functools.partial(ping_kafka, settings.kafka, settings.health.check_timeout_seconds)},
         timeout_seconds=settings.health.check_timeout_seconds,
         interval_seconds=settings.health.recheck_interval_seconds,
+        on_status=_kafka_available_flag(app),
     )
     relay = OutboxRelay(database, producer, settings.kafka,
                         database_available=functools.partial(monitor.is_available, POSTGRES),
