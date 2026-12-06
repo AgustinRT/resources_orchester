@@ -2,6 +2,7 @@ import logging
 from typing import Annotated, Any, Callable, Coroutine, Dict, List, Optional
 from fastapi import APIRouter, Body, HTTPException, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse
 from fastapi.routing import APIRoute
 from resources_orchester.domain.api_dtos.messages_request_dto import EXAMPLE_REQUEST, MessagesRequestDTO
 from resources_orchester.domain.api_dtos.resource_access_dto import (
@@ -19,6 +20,7 @@ from resources_orchester.domain.exception.infrastructure_exceptions import (
     MessagingException,
     PersistenceException,
 )
+from resources_orchester.infrastructure.api_router.web_manger import root_page
 from resources_orchester.infrastructure.bootstrap.dependencies import (
     CreateMessageResourceService,
     ResourceAccessService,
@@ -299,5 +301,8 @@ def build_router(api_settings: ApiSettings) -> APIRouter:
                          response_model=ResourceAccessListResponseDTO, status_code=status.HTTP_200_OK)
     router.add_api_route(api_settings.similar_resource_access, similar_resource_access_endpoint, methods=["GET"],
                          response_model=ResourceAccessSimilarResponseDTO, status_code=status.HTTP_200_OK)
+    router.add_api_route("/root_view", root_page, methods=["GET"],
+                         response_class=HTMLResponse)
     return router
+
 

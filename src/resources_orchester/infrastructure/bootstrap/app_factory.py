@@ -4,6 +4,7 @@ import logging
 
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import http_exception_handler
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import OperationalError
 
 from resources_orchester.infrastructure.api_router.router import build_router, remove_unused_validation_responses
@@ -29,6 +30,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = settings
+    app.mount("/static", StaticFiles(directory="src/resources/web_resources/static"), name="static")
     app.include_router(build_router(settings.api))
 
     generate_openapi = app.openapi

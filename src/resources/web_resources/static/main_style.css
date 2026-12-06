@@ -1,0 +1,10 @@
+body {
+    height: 65vh;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    /* Remove: background-color: ; */
+    color: rgb(1, 12, 21);
+    font-size: 65px;
+    font-family: monospace;
+}

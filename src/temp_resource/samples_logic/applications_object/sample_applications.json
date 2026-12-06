@@ -1,0 +1,18 @@
+[
+        {
+                "name_application": "MS_producer_question",
+                "description_application": "Micro servicio con capacidad de emisión de mensages con preguntas a procesar",
+                "type_application_id": 1,
+                "location_application": {"region": "eu-west-1",
+                                        "group": "question_procesor",
+                                        "familly": "ms_order"}
+        },
+        {
+                "name_application": "MS_listener_question",
+                "description_application": "Micro servicio con capacidad de escucha a mensages a procesar con el MCP",
+                "type_application_id": 2,
+                "location_application": {"region": "eu-west-1",
+                                        "group": "question_procesor",
+                                        "familly": "ms_procesor"}
+        }
+]
