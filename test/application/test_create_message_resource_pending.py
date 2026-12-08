@@ -11,7 +11,13 @@ from resources_orchester.domain.exception.infrastructure_exceptions import Persi
 from resources_orchester.domain.model.data_resources import DataResources
 from resources_orchester.domain.model.pending_data_resources import PendingDataResources
 
-from test.application.test_use_cases import FakeUnitOfWork, calls, create_mock_messages_dto, ports  # noqa: F401 (fixtures)
+from test.application.test_use_cases import (  # noqa: F401 (fixtures)
+    FakeUnitOfWork,
+    calls,
+    create_mock_messages_dto,
+    fallback_applications,
+    ports,
+)
 
 
 class RecordingPendingStore:
@@ -30,20 +36,23 @@ class RecordingPendingStore:
         return f"{resource.competence}/{resource.type_data}/{resource.name}_TS.json"
 
 
-def _use_case(calls, ports, pending_store, database_available: bool) -> CreateMessageResource:
+def _use_case(calls, ports, pending_store, database_available: bool, fallback_applications=None) -> CreateMessageResource:
     application_query, reference_command, event_outbox = ports
     return CreateMessageResource(unit_of_work=FakeUnitOfWork(calls), application_query_port_out=application_query,
                                  reference_command_port_out=reference_command, event_outbox_port_out=event_outbox,
-                                 pending_resource_store=pending_store, database_available=database_available)
+                                 pending_resource_store=pending_store, database_available=database_available,
+                                 fallback_application_query=fallback_applications)
 
 
 @pytest.mark.asyncio
-async def test_database_unavailable_keeps_the_resource_in_the_pending_store_only(calls, ports):
+async def test_database_unavailable_keeps_the_resource_in_the_pending_store_only(calls, ports, fallback_applications):
     store = RecordingPendingStore(calls)
 
-    result = await _use_case(calls, ports, store, database_available=False).create_message_resource(create_mock_messages_dto())
+    result = await _use_case(calls, ports, store, database_available=False,
+                             fallback_applications=fallback_applications).create_message_resource(create_mock_messages_dto())
 
-    assert calls == ["pending.save"], "no unit of work, no database port, no outbox event"
+    assert calls == ["fallback.get_application", "pending.save"], \
+        "applications validated against the fallback; no unit of work, no database port, no outbox event"
     assert isinstance(result, PendingDataResources)
     assert result.pending_reference == "messaging/json/test_resource_TS.json"
     assert store.saved == [DataResources.model_validate(result.model_dump(exclude={"pending_reference"}))]
@@ -51,12 +60,13 @@ async def test_database_unavailable_keeps_the_resource_in_the_pending_store_only
 
 
 @pytest.mark.asyncio
-async def test_database_available_stores_in_the_database_and_not_in_the_pending_store(calls, ports):
+async def test_database_available_stores_in_the_database_and_not_in_the_pending_store(calls, ports, fallback_applications):
     store = RecordingPendingStore(calls)
 
-    result = await _use_case(calls, ports, store, database_available=True).create_message_resource(create_mock_messages_dto())
+    result = await _use_case(calls, ports, store, database_available=True,
+                             fallback_applications=fallback_applications).create_message_resource(create_mock_messages_dto())
 
-    assert "pending.save" not in calls
+    assert "pending.save" not in calls and "fallback.get_application" not in calls
     assert calls[-2:] == ["uow.commit", "uow.end"]
     assert not isinstance(result, PendingDataResources)
 
@@ -69,8 +79,9 @@ async def test_database_unavailable_without_a_pending_store_fails_without_touchi
 
 
 @pytest.mark.asyncio
-async def test_a_failing_pending_store_propagates_its_error(calls, ports):
+async def test_a_failing_pending_store_propagates_its_error(calls, ports, fallback_applications):
     store = RecordingPendingStore(calls, fail_with=PersistenceException("disk full"))
 
     with pytest.raises(PersistenceException, match="disk full"):
-        await _use_case(calls, ports, store, database_available=False).create_message_resource(create_mock_messages_dto())
+        await _use_case(calls, ports, store, database_available=False,
+                        fallback_applications=fallback_applications).create_message_resource(create_mock_messages_dto())

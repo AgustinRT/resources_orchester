@@ -2,13 +2,54 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Resources list</title>
-    <link href="/static/main_style.css" rel="stylesheet">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% if detail %}{{ detail.resource.name }} · {% elif create_open %}New resource · {% endif %}Resource List</title>
+    <link href="{{ url_for('static', path='main_style.css') }}" rel="stylesheet">
 </head>
-<body>
-    <h1>Resources list</h1>
-    {% for i in range(5) %}
-        <div>{{ message }}</div>
-    {% endfor %}
+<body class="resources-page{% if detail_open or create_open %} has-modal{% endif %}">
+    <header class="page-header">
+        <h1 class="page-title">Resource List</h1>
+        <p class="data-source" data-source="{{ 'database' if database_available else 'pending' }}">
+            {% if database_available %}Source: database{% else %}Source: pending files (database unavailable){% endif %}
+            &middot; {{ items | length }} resource{{ '' if items | length == 1 else 's' }}
+        </p>
+        {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
+    </header>
+
+    <main class="page-main">
+        <section class="resource-list-box" aria-label="Resources" tabindex="0">
+            <ul class="resource-list">
+                {% for item in items %}
+                {% set resource = item.listed.resource %}
+                <li class="resource-item" id="{{ item.anchor }}">
+                    <a class="resource-link" href="{{ item.detail_url }}" data-reference="{{ item.listed.reference }}">
+                        <div class="resource-item-header">
+                            <h2 class="resource-name">{{ resource.name }}</h2>
+                            <span class="resource-tags">
+                                <span class="resource-tag resource-competence" title="competence">{{ resource.competence }}</span>
+                                <span class="resource-tag resource-type-data" title="type_data">{{ resource.type_data }}</span>
+                            </span>
+                        </div>
+                        <dl class="resource-description">
+                            {% for language, text in resource.description.items() %}
+                            <div class="resource-description-entry">
+                                <dt>{{ language }}</dt>
+                                <dd>{{ text }}</dd>
+                            </div>
+                            {% endfor %}
+                        </dl>
+                    </a>
+                </li>
+                {% endfor %}
+            </ul>
+        </section>
+    </main>
+
+    <footer class="page-footer">
+        <a class="brutal-button create-new" href="{{ create_url }}">Create New</a>
+    </footer>
+
+    {% if detail_open %}{% include "_detail_modal.html" %}{% endif %}
+    {% if create_open %}{% include "_create_modal.html" %}{% endif %}
 </body>
 </html>

@@ -12,6 +12,7 @@ application services, API and lifecycle tests), so each one is started at most o
 Configuration is injected: fixtures build DatabaseSettings / KafkaSettings pointing at the
 containers; nothing is passed through environment variables.
 """
+import json
 import uuid
 from typing import AsyncGenerator, Callable
 
@@ -30,6 +31,7 @@ from resources_orchester.infrastructure.bootstrap.dependencies import (
     get_reference_command_port_out,
     get_resource_query_port_out,
 )
+from resources_orchester.domain.enum.family_resources import FamilyResource
 from resources_orchester.infrastructure.bootstrap.settings import DatabaseSettings, KafkaSettings
 from resources_orchester.application.ports.outbound.application_query_port_out import ApplicationQueryPortOut
 from resources_orchester.application.ports.outbound.reference_query_port_out import ReferenceQueryPortOut
@@ -43,6 +45,7 @@ from test.infraestructure.postgres_container_tester import (
     INSTALL_FAIL_ON_COMMIT_TRIGGER,
     UNINSTALL_FAIL_ON_COMMIT_TRIGGER,
     database_settings_from_container,
+    insert_test_application,
     rise_postgres_container,
     session_with_rollback,
 )
@@ -123,6 +126,23 @@ async def truncate_resource_tables(database_manager) -> AsyncGenerator[None]:
     async with database_manager.session() as session:
         # resource_user_access references data_dict_registry: PostgreSQL only truncates both together.
         await session.execute(text("TRUNCATE link_dict_application, resource_user_access, data_dict_registry, event_outbox"))
+
+
+@pytest_asyncio.fixture(scope="function")
+async def family_applications(database_manager) -> AsyncGenerator[None]:
+    """
+    For tests that COMMIT for real through the application: one registered application per FamilyResource
+    (location_application = {"familly": <value>}), committed, so every valid process_apply_add finds one.
+    Removed afterwards together with their links; the seed data of init.sql is never touched.
+    """
+    token = uuid.uuid4().hex[:8]
+    async with database_manager.session() as session:
+        ids = [await insert_test_application(session, f"test_{family.value}_app_{token}", json.dumps({"familly": family.value}))
+               for family in FamilyResource]
+    yield
+    async with database_manager.session() as session:
+        await session.execute(text("DELETE FROM link_dict_application WHERE application_id = ANY(:ids)"), {"ids": ids})
+        await session.execute(text("DELETE FROM registry_applications WHERE application_id = ANY(:ids)"), {"ids": ids})
 
 
 @pytest_asyncio.fixture(scope="function")

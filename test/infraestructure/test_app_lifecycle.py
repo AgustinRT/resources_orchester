@@ -38,7 +38,7 @@ pytestmark = pytest.mark.usefixtures("truncate_resource_tables")
 
 def _message_payload(name: str) -> dict:
     return {"name": name, "type": "messaging", "type_data": "json", "description": ["es_ES d", "en_US d"],
-            "resource": [{"name": "id", "type": "uuid", "description": ["pk"]}]}
+            "process_apply_add": ["communication"], "resource": [{"name": "id", "type": "uuid", "description": ["pk"]}]}
 
 
 def _free_port() -> int:
@@ -93,7 +93,7 @@ def producer_instances(monkeypatch) -> list:
 
 @pytest.mark.asyncio
 async def test_resources_are_app_scoped_and_reused_under_load(database_settings: DatabaseSettings, kafka_settings: KafkaSettings,
-                                                            kafka_container: str, producer_instances: list):
+                                                            kafka_container: str, producer_instances: list, family_applications):
     app: FastAPI = build_test_app(database=database_settings, kafka=kafka_settings)
     token = uuid.uuid4().hex[:8]
     names = [f"load_{token}_{i:02d}" for i in range(20)]
@@ -153,7 +153,7 @@ async def test_shutdown_releases_the_app_scoped_resources(database_settings: Dat
 
 @pytest.mark.asyncio
 async def test_commit_failure_returns_5xx_and_publishes_nothing(database_settings: DatabaseSettings, kafka_settings: KafkaSettings,
-                                                                kafka_container: str, fail_on_commit_trigger: str):
+                                                                kafka_container: str, fail_on_commit_trigger: str, family_applications):
     """
     DONE-WHEN (Phase 3): the database rejects the transaction at COMMIT (deferred trigger: INSERT and
     flush succeed). The client gets a 5xx (it used to get 201), nothing is stored, no event is
@@ -186,7 +186,7 @@ async def _count_equals(app: FastAPI, stmt, expected: int) -> bool:
 @pytest.mark.asyncio
 async def test_kafka_down_resources_are_created_and_events_delivered_when_it_returns(database_settings: DatabaseSettings,
                                                                                     kafka_settings: KafkaSettings, kafka_container: str,
-                                                                                    tmp_path):
+                                                                                    tmp_path, family_applications):
     """
     Broker unreachable from startup: the app starts, reads work, creating a resource succeeds (201) and
     its event waits in the outbox (attempts recorded). When Kafka becomes reachable the relay delivers

@@ -1,0 +1,135 @@
+{# Creation window (root_view/create): the fields of the detail window as a form. Every field is mandatory. #}
+{% set ids = {"name": "create-name", "type_data": "create-type-data", "competence": "create-competence",
+              "description": "create-description-es_ES", "process_apply": "create-process-apply", "content": "create-content"} %}
+{% set selected_rule = competence_rules.get(form.competence) %}
+{% macro field_errors(key) -%}
+    {% if errors.get(key) %}
+    <ul class="field-error" id="error-{{ key }}">
+        {% for message in errors[key] %}<li>{{ message }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+{%- endmacro %}
+{% macro invalid(key) -%}
+    {% if errors.get(key) %} aria-invalid="true" aria-describedby="error-{{ key }}"{% endif %}
+{%- endmacro %}
+    <div class="modal-layer">
+        {# Outside the window: it does not close it (what was typed would be lost); "Close" does. #}
+        <div class="modal-backdrop" aria-hidden="true"></div>
+        <form class="modal create-form" role="dialog" aria-modal="true" aria-labelledby="create-title"
+              method="post" action="{{ create_url }}" accept-charset="UTF-8">
+            <h2 class="visually-hidden" id="create-title">New resource</h2>
+            <div class="modal-actions">
+                <button type="submit" class="brutal-button modal-create">Create</button>
+                <a class="brutal-button modal-close" href="{{ close_url }}">Close</a>
+            </div>
+
+            <div class="detail-header form-header">
+                <div class="form-field form-field-name">
+                    <label class="detail-label" for="create-name">name</label>
+                    <input class="form-control" type="text" id="create-name" name="name" value="{{ form.name }}"
+                           maxlength="150" required autocomplete="off"{{ invalid("name") }}>
+                    {{ field_errors("name") }}
+                </div>
+                <div class="form-field form-field-type-data">
+                    <label class="detail-label" for="create-type-data">type_data</label>
+                    <select class="form-control" id="create-type-data" name="type_data" required{{ invalid("type_data") }}>
+                        <option value="">select…</option>
+                        {% for value in type_data_values %}
+                        <option value="{{ value }}"{% if form.type_data == value %} selected{% endif %}>{{ value }}</option>
+                        {% endfor %}
+                    </select>
+                    {{ field_errors("type_data") }}
+                </div>
+                <div class="form-field form-field-competence">
+                    <label class="detail-label" for="create-competence">competence</label>
+                    <select class="form-control" id="create-competence" name="competence" required{{ invalid("competence") }}>
+                        <option value="">select…</option>
+                        {% for value in competences %}
+                        <option value="{{ value }}"{% if form.competence == value %} selected{% endif %}>{{ value }}</option>
+                        {% endfor %}
+                    </select>
+                    {{ field_errors("competence") }}
+                </div>
+            </div>
+
+            <div class="detail-body form-body">
+                {% if errors %}
+                <div class="form-errors" role="alert">
+                    <p class="form-errors-title">The resource was not created. Please correct:</p>
+                    <ul>
+                        {% for key, messages in errors.items() %}{% for message in messages %}
+                        <li>{% if ids.get(key) %}<a href="#{{ ids[key] }}">{{ error_labels[key] }}</a>{% else %}{{ error_labels[key] }}{% endif %}: {{ message }}</li>
+                        {% endfor %}{% endfor %}
+                    </ul>
+                </div>
+                {% endif %}
+
+                <div class="detail-row">
+                    <fieldset class="detail-description form-field"{{ invalid("description") }}>
+                        <legend class="detail-label">Description</legend>
+                        <label class="form-sublabel" for="create-description-es_ES">es_ES</label>
+                        <textarea class="form-control" id="create-description-es_ES" name="description_es_ES" rows="2"
+                                  required>{{ form.description_es_ES }}</textarea>
+                        <label class="form-sublabel" for="create-description-en_US">en_US</label>
+                        <textarea class="form-control" id="create-description-en_US" name="description_en_US" rows="2"
+                                  required>{{ form.description_en_US }}</textarea>
+                        {{ field_errors("description") }}
+                    </fieldset>
+                    <div class="detail-process-apply form-field">
+                        <label class="detail-label" for="create-process-apply">process_apply</label>
+                        <select class="form-control form-multiple" id="create-process-apply" name="process_apply" multiple
+                                size="{{ process_apply_values | length }}" required aria-describedby="create-process-apply-hint"{{ invalid("process_apply") }}>
+                            {% for value in process_apply_values %}
+                            <option value="{{ value }}"{% if value in form.process_apply %} selected{% endif %}>{{ value }}</option>
+                            {% endfor %}
+                        </select>
+                        <p class="form-hint" id="create-process-apply-hint">One or more (Ctrl / ⌘ + click).</p>
+                        {{ field_errors("process_apply") }}
+                    </div>
+                </div>
+
+                <div class="detail-content form-field">
+                    <label class="detail-label" for="create-content">Content</label>
+                    <p class="form-hint" id="create-content-keys">
+                        {% if selected_rule %}JSON list of entries. {{ selected_rule["keys"] }}{% else %}JSON list of entries: choose a competence to see the keys of its entries.{% endif %}
+                    </p>
+                    <textarea class="form-control detail-content-text" id="create-content" name="content" required wrap="off"
+                              spellcheck="false" placeholder="{{ selected_rule['example'] if selected_rule else '' }}"
+                              aria-describedby="create-content-keys{% if errors.get('content') %} error-content{% endif %}"
+                              {%- if errors.get("content") %} aria-invalid="true"{% endif %}>{{ form.content }}</textarea>
+                    {{ field_errors("content") }}
+                </div>
+            </div>
+        </form>
+    </div>
+    <script>
+        /* Optional help (the server validates everything): only the type_data valid for the competence can be chosen,
+           and Content shows the keys and an example of the entries of that competence. */
+        (function () {
+            var rules = {{ competence_rules | tojson }};
+            var competence = document.getElementById("create-competence");
+            var typeData = document.getElementById("create-type-data");
+            var content = document.getElementById("create-content");
+            var keys = document.getElementById("create-content-keys");
+            /* changed: the user picked a competence now (the type_data may be adjusted). On load it is never changed:
+               after an error the values entered must stay as they were, next to their message. */
+            function update(changed) {
+                var rule = rules[competence.value];
+                for (var i = 0; i < typeData.options.length; i++) {
+                    var option = typeData.options[i];
+                    if (option.value) {
+                        option.disabled = !!rule && rule.type_data.indexOf(option.value) < 0 && !(option.selected && !changed);
+                    }
+                }
+                if (!rule) { return; }
+                if (changed) {
+                    if (typeData.value && rule.type_data.indexOf(typeData.value) < 0) { typeData.value = ""; }
+                    if (!typeData.value && rule.type_data.length === 1) { typeData.value = rule.type_data[0]; }
+                }
+                content.placeholder = rule.example;
+                keys.textContent = "JSON list of entries. " + rule.keys;
+            }
+            competence.addEventListener("change", function () { update(true); });
+            update(false);
+        })();
+    </script>

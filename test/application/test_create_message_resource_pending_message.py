@@ -17,7 +17,13 @@ from resources_orchester.domain.model.data_resources import DataResources
 from resources_orchester.domain.model.pending_data_resources import PendingDataResources
 
 from test.application.test_create_message_resource_pending import RecordingPendingStore
-from test.application.test_use_cases import FakeUnitOfWork, calls, create_mock_messages_dto, ports  # noqa: F401 (fixtures)
+from test.application.test_use_cases import (  # noqa: F401 (fixtures)
+    FakeUnitOfWork,
+    calls,
+    create_mock_messages_dto,
+    fallback_applications_port,
+    ports,
+)
 
 USE_CASE_LOGGER = "resources_orchester.application.use_cases.create_message_resource"
 
@@ -44,7 +50,8 @@ def _use_case(calls, ports, *, database_available: bool, broker_available: bool,
     return CreateMessageResource(unit_of_work=FakeUnitOfWork(calls, fail_commit_with), application_query_port_out=application_query,
                                  reference_command_port_out=reference_command, event_outbox_port_out=event_outbox,
                                  pending_resource_store=RecordingPendingStore(calls), database_available=database_available,
-                                 pending_message_store=message_store, broker_available=broker_available)
+                                 pending_message_store=message_store, broker_available=broker_available,
+                                 fallback_application_query=fallback_applications_port(calls))
 
 
 def _the_resource_of(result: DataResources) -> DataResources:
@@ -77,7 +84,8 @@ async def test_broker_down_and_database_down_keeps_both_the_resource_and_its_mes
     result = await _use_case(calls, ports, database_available=False, broker_available=False,
                              message_store=messages).create_message_resource(create_mock_messages_dto())
 
-    assert calls == ["pending.save", "message.save"], "no database port: resource file first, then message file"
+    assert calls == ["fallback.get_application", "pending.save", "message.save"], \
+        "no database port: applications validated against the fallback, resource file first, then message file"
     assert isinstance(result, PendingDataResources)
     [event] = messages.saved
     assert event.resource == _the_resource_of(result)
@@ -128,7 +136,8 @@ async def test_pending_resource_failure_keeps_no_message(calls, ports):
     use_case = CreateMessageResource(unit_of_work=FakeUnitOfWork(calls), application_query_port_out=application_query,
                                      reference_command_port_out=reference_command, event_outbox_port_out=event_outbox,
                                      pending_resource_store=RecordingPendingStore(calls, fail_with=PersistenceException("disk full")),
-                                     database_available=False, pending_message_store=messages, broker_available=False)
+                                     database_available=False, pending_message_store=messages, broker_available=False,
+                                     fallback_application_query=fallback_applications_port(calls))
 
     with pytest.raises(PersistenceException, match="disk full"):
         await use_case.create_message_resource(create_mock_messages_dto())

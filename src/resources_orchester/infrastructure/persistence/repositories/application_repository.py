@@ -4,7 +4,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from resources_orchester.application.ports.outbound.application_query_port_out import ApplicationQueryPortOut
-from resources_orchester.domain.model.application import Application
+from resources_orchester.domain.enum.family_resources import FamilyResource
+from resources_orchester.domain.model.application import LOCATION_FAMILLY_KEY, Application
 from resources_orchester.infrastructure.persistence.entities.registry_applications import RegistryApplications
 
 
@@ -19,7 +20,7 @@ class ApplicationRepository(ApplicationQueryPortOut):
         self._db_session = db_session
 
     @staticmethod
-    def _to_domain(record: RegistryApplications) -> Application:
+    def to_domain(record: RegistryApplications) -> Application:
         return Application(
             application_id=record.application_id,
             name=record.name_application,
@@ -32,15 +33,27 @@ class ApplicationRepository(ApplicationQueryPortOut):
         """Busca una aplicación por medio de su nombre único."""
         stmt = select(RegistryApplications).where(RegistryApplications.name_application == name_application)
         record = (await self._db_session.execute(stmt)).scalar_one_or_none()
-        return self._to_domain(record) if record is not None else None
+        return self.to_domain(record) if record is not None else None
 
     async def get_application(self, id_application: int) -> Optional[Application]:
         """Busca una aplicación por medio de su id."""
         record = await self._db_session.get(RegistryApplications, id_application)
-        return self._to_domain(record) if record is not None else None
+        return self.to_domain(record) if record is not None else None
 
     async def get_all_applications(self) -> List[Application]:
         """Lista todas las aplicaciones."""
         stmt = select(RegistryApplications).order_by(RegistryApplications.name_application)
         result = await self._db_session.execute(stmt)
-        return [self._to_domain(record) for record in result.scalars().all()]
+        return [self.to_domain(record) for record in result.scalars().all()]
+
+    async def get_applications_by_familly(self, family: FamilyResource) -> List[Application]:
+        """
+        Aplicaciones cuya familly (``location_application ->> 'familly'``) es ``family``, ordenadas por id:
+        ``SELECT ra.* FROM registry_applications ra WHERE :family = ra.location_application ->> 'familly'``.
+        El valor de ``family`` (FamilyResource) viaja como parámetro enlazado (nunca se interpola en el SQL).
+        """
+        stmt = (select(RegistryApplications)
+                .where(RegistryApplications.location_application[LOCATION_FAMILLY_KEY].astext == family.value)
+                .order_by(RegistryApplications.application_id))
+        result = await self._db_session.execute(stmt)
+        return [self.to_domain(record) for record in result.scalars().all()]

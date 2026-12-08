@@ -111,14 +111,15 @@ async def test_the_pending_paths_get_the_same_resource_and_event(calls, ports):
     from test.application.test_create_message_resource_pending import RecordingPendingStore
     from test.application.test_create_message_resource_pending_message import RecordingPendingMessageStore
     from resources_orchester.application.use_cases.create_message_resource import CreateMessageResource
-    from test.application.test_use_cases import FakeUnitOfWork
+    from test.application.test_use_cases import FakeUnitOfWork, fallback_applications_port
 
     application_query, reference_command, event_outbox = ports
     resources, messages = RecordingPendingStore(calls), RecordingPendingMessageStore(calls)
     use_case = CreateMessageResource(unit_of_work=FakeUnitOfWork(calls), application_query_port_out=application_query,
                                      reference_command_port_out=reference_command, event_outbox_port_out=event_outbox,
                                      pending_resource_store=resources, database_available=False,
-                                     pending_message_store=messages, broker_available=False)
+                                     pending_message_store=messages, broker_available=False,
+                                     fallback_application_query=fallback_applications_port(calls))
 
     await use_case.create_message_resource(_dto("bbdd", "sql", resource=[entry_for("bbdd")]))
 

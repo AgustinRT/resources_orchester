@@ -27,6 +27,13 @@ API_ENV_FILE = _PACKAGE_DIR / "infrastructure" / "api_router" / ".env.api"
 EMBEDDING_ENV_FILE = _PACKAGE_DIR / "infrastructure" / "persistence" / "embeddings" / ".env.embedding"
 PENDING_RESOURCES_DEFAULT_DIR = _PACKAGE_DIR.parent / "temp_resource" / "persist_pending"   # src/temp_resource/persist_pending
 PENDING_MESSAGES_DEFAULT_DIR = _PACKAGE_DIR.parent / "temp_resource" / "message_pending"    # src/temp_resource/message_pending
+# Web page (/root_view): templates and static files, located relative to the package (never to the CWD).
+WEB_RESOURCES_DIR = _PACKAGE_DIR.parent / "resources" / "web_resources"                  # src/resources/web_resources
+WEB_TEMPLATES_DIR = WEB_RESOURCES_DIR / "templates"
+WEB_STATIC_DIR = WEB_RESOURCES_DIR / "static"
+# src/temp_resource/samples_logic/applications_object/sample_applications.json
+SAMPLE_APPLICATIONS_DEFAULT_FILE = (_PACKAGE_DIR.parent / "temp_resource" / "samples_logic" / "applications_object"
+                                    / "sample_applications.json")
 
 
 class DatabaseSettings(BaseSettings):
@@ -180,6 +187,22 @@ class PendingMessageSettings(BaseSettings):
         return value if value.is_absolute() else PROJECT_ROOT / value
 
 
+class SampleApplicationSettings(BaseSettings):
+    """
+    Registered applications used to validate new resources while PostgreSQL is unavailable
+    (infrastructure/persistence/samples). Env var: SAMPLE_APPLICATIONS_FILE (a relative path is taken from the
+    project root, never from the CWD).
+    """
+    model_config = SettingsConfigDict(env_prefix="SAMPLE_APPLICATIONS_", extra="ignore")
+
+    file: Path = SAMPLE_APPLICATIONS_DEFAULT_FILE
+
+    @field_validator("file", mode="after")
+    @classmethod
+    def _relative_to_the_project(cls, value: Path) -> Path:
+        return value if value.is_absolute() else PROJECT_ROOT / value
+
+
 class Settings(BaseModel):
     """Aggregate handed to the composition root (create_app / lifespan / providers)."""
     database: DatabaseSettings
@@ -190,6 +213,7 @@ class Settings(BaseModel):
     health: HealthSettings = Field(default_factory=HealthSettings)
     pending_resources: PendingResourceSettings = Field(default_factory=PendingResourceSettings)
     pending_messages: PendingMessageSettings = Field(default_factory=PendingMessageSettings)
+    sample_applications: SampleApplicationSettings = Field(default_factory=SampleApplicationSettings)
 
 
 def load_settings() -> Settings:
@@ -197,4 +221,4 @@ def load_settings() -> Settings:
     return Settings(database=DatabaseSettings(), kafka=KafkaSettings(), api=ApiSettings(),
                     embedding=EmbeddingSettings(), resource_access=ResourceAccessSettings(),
                     health=HealthSettings(), pending_resources=PendingResourceSettings(),
-                    pending_messages=PendingMessageSettings())
+                    pending_messages=PendingMessageSettings(), sample_applications=SampleApplicationSettings())

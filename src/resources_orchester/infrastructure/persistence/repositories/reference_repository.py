@@ -15,6 +15,7 @@ from resources_orchester.domain.model.stored_data_resource import ResourceApplic
 from resources_orchester.infrastructure.persistence.entities.data_dict_registry import DataRefDict
 from resources_orchester.infrastructure.persistence.entities.link_dict_application import DataDictionaryAppRef
 from resources_orchester.infrastructure.persistence.entities.registry_applications import RegistryApplications
+from resources_orchester.infrastructure.persistence.repositories.application_repository import ApplicationRepository
 
 
 def _domain_attrs(data_use: DataUse) -> Tuple[str, str]:
@@ -85,6 +86,25 @@ class ReferenceRepository(ReferenceQueryPortOut, ReferenceCommandPortOut, Resour
         stmt = select(DataRefDict).where(*conditions).order_by(DataRefDict.name_data, DataRefDict.dictionary_id)
         result = await self._db_session.execute(stmt)
         return [self._to_domain(record) for record in result.scalars().all()]
+
+    async def list_data_resources(self) -> List[StoredDataResource]:
+        """Todos los recursos registrados con su id, ordenados por nombre (y por id entre homónimos)."""
+        stmt = select(DataRefDict).order_by(DataRefDict.name_data, DataRefDict.dictionary_id)
+        result = await self._db_session.execute(stmt)
+        return [self._to_stored(record) for record in result.scalars().all()]
+
+    async def get_data_resource(self, dictionary_id: int) -> Optional[StoredDataResource]:
+        """El recurso registrado con ese id, o None."""
+        record = await self._db_session.get(DataRefDict, dictionary_id)
+        return self._to_stored(record) if record is not None else None
+
+    async def get_linked_applications(self, dictionary_id: int) -> List[Application]:
+        """Aplicaciones asociadas al recurso en link_dict_application, ordenadas por nombre."""
+        stmt = select(RegistryApplications).join(
+            DataDictionaryAppRef, DataDictionaryAppRef.application_id == RegistryApplications.application_id
+        ).where(DataDictionaryAppRef.dictionary_id == dictionary_id).order_by(RegistryApplications.name_application)
+        result = await self._db_session.execute(stmt)
+        return [ApplicationRepository.to_domain(record) for record in result.scalars().all()]
 
     # --- ReferenceQueryPortOut ---
 

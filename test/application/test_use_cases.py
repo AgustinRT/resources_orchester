@@ -60,7 +60,9 @@ class FakeUnitOfWork:
         self.calls.append("uow.rollback")
 
 
-APPLICATION = Application(application_id=2, name="MS_listener_question", description="d", type_application_id=2)
+APPLICATION_FAMILY = "communication"   # a FamilyResource value
+APPLICATION = Application(application_id=2, name="MS_listener_question", description="d", type_application_id=2,
+                          location={"familly": APPLICATION_FAMILY})
 
 
 def _recording(mock, calls: List[str], name: str, return_value=None):
@@ -85,12 +87,24 @@ def ports(calls):
     application_query = MagicMock(spec=ApplicationQueryPortOut)
     reference_command = MagicMock(spec=ReferenceCommandPortOut)
     event_outbox = MagicMock(spec=EventOutboxPortOut)
-    _recording(application_query.get_application_by_name, calls, "get_application", APPLICATION)
+    _recording(application_query.get_applications_by_familly, calls, "get_application", [APPLICATION])
     _recording(reference_command.save_data_dictionary_reference, calls, "save_reference",
                _stored(DataResources(name="x", description={}, competence="messaging", type_data="json", fields=[])))
     _recording(reference_command.save_data_reference_application, calls, "link_application")
     _recording(event_outbox.add, calls, "outbox.add")
     return application_query, reference_command, event_outbox
+
+
+def fallback_applications_port(calls: List[str], applications=(APPLICATION,)):
+    """The applications port used while the database is unavailable (sample applications file); records its calls."""
+    fallback = MagicMock(spec=ApplicationQueryPortOut)
+    _recording(fallback.get_applications_by_familly, calls, "fallback.get_application", list(applications))
+    return fallback
+
+
+@pytest.fixture
+def fallback_applications(calls):
+    return fallback_applications_port(calls)
 
 
 def _create_message_resource(calls, ports, fail_commit_with=None):
@@ -118,7 +132,7 @@ def create_mock_messages_dto() -> MessagesRequestDTO:
                                 type="messaging",
                                 type_data="json",
                                 description=["es_ES example", "en_US example"],
-                                process_apply_add=[],
+                                process_apply_add=[APPLICATION_FAMILY],
                                 process_apply_del=[],
                                 resource=[]
                             )
@@ -163,23 +177,26 @@ async def test_create_message_resource_records_the_event_in_the_outbox(calls, po
 
 
 @pytest.mark.asyncio
-async def test_message_create_empty_fields_and_optional_data(calls, ports):
-    """TEST EDGE CASE: Prueba que el servicio maneje correctamente DTOs con campos opcionales vacíos."""
-    use_case, _ = _create_message_resource(calls, ports)
+@pytest.mark.parametrize("process_apply_add", [None, []], ids=["absent", "empty"])
+async def test_message_without_process_apply_add_is_not_created(calls, ports, process_apply_add):
+    """Sin entradas en process_apply_add no hay aplicación válida: NotFoundException y nada se guarda ni se publica."""
+    use_case, uow = _create_message_resource(calls, ports)
     payload = create_mock_messages_dto()
-    payload.process_apply_add = None
+    payload.process_apply_add = process_apply_add
 
-    result = await use_case.create_message_resource(payload)
+    with pytest.raises(NotFoundException, match="process_apply_add"):
+        await use_case.create_message_resource(payload)
 
-    assert isinstance(result, DataResources)
-    assert result.process_apply is None
+    assert calls == ["uow.begin", "uow.end"], "no lookup, no write, no event"
+    assert not uow.committed
 
 
 @pytest.mark.asyncio
 async def test_create_message_resource_without_fields(calls, ports):
     """resource es opcional: sin él el recurso se crea igualmente, sin campos."""
     use_case, uow = _create_message_resource(calls, ports)
-    payload = MessagesRequestDTO(name="test_resource", type="messaging", type_data="json", description=["es_ES d"])
+    payload = MessagesRequestDTO(name="test_resource", type="messaging", type_data="json", description=["es_ES d"],
+                                 process_apply_add=[APPLICATION_FAMILY])
 
     result = await use_case.create_message_resource(payload)
 
@@ -206,11 +223,11 @@ async def test_create_message_resource_propagates_commit_failures(calls, ports):
 @pytest.mark.asyncio
 async def test_create_message_resource_fails_if_the_application_is_not_registered(calls, ports):
     """
-    El puerto devuelve None: el caso de uso lanza una excepción de dominio antes de escribir nada,
-    no registra el evento y no confirma la transacción.
+    Ninguna aplicación tiene la familia pedida: el caso de uso lanza una excepción de dominio antes de
+    escribir nada, no registra el evento y no confirma la transacción.
     """
     application_query, _, _ = ports
-    _recording(application_query.get_application_by_name, calls, "get_application", None)
+    _recording(application_query.get_applications_by_familly, calls, "get_application", [])
     use_case, uow = _create_message_resource(calls, ports)
 
     with pytest.raises(NotFoundException):

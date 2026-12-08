@@ -123,8 +123,8 @@ VALUES ('MSH', 'Micro servicio hexagonal con multiples puertas de entrada/salida
 
 
 INSERT INTO registry_applications (name_application, description_application, type_application_id, location_application)
-VALUES ('MS_producer_question', 'Micro servicio con capacidad de emisión de mensages con preguntas a procesar', (select tad.definition_id from type_applications_definition tad where tad.name_definition = 'MSH'), '{"region": "eu-west-1", "group": "question_procesor", "familly": "ms_order"}'::JSONB),
-        ('MS_listener_question', 'Micro servicio con capacidad de escucha a mensages a procesar con el MCP', (select tad.definition_id from type_applications_definition tad where tad.name_definition = 'MSS'), '{"region": "eu-west-1", "group": "question_procesor", "familly": "ms_procesor"}'::JSONB);
+VALUES ('MS_producer_question', 'Micro servicio con capacidad de emisión de mensages con preguntas a procesar', (select tad.definition_id from type_applications_definition tad where tad.name_definition = 'MSH'), '{"region": "eu-west-1", "group": "question_procesor", "familly": "communication"}'::JSONB),
+        ('MS_listener_question', 'Micro servicio con capacidad de escucha a mensages a procesar con el MCP', (select tad.definition_id from type_applications_definition tad where tad.name_definition = 'MSS'), '{"region": "eu-west-1", "group": "question_procesor", "familly": "datas"}'::JSONB);
 
 
 

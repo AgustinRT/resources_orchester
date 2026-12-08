@@ -5,6 +5,7 @@ from resources_orchester.infrastructure.bootstrap.settings import DatabaseSettin
 from resources_orchester.infrastructure.persistence.postgre_database import DatabaseManager
 from sqlalchemy.engine import make_url
 from testcontainers.community.postgres import PostgresContainer
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import AsyncGenerator
 
@@ -86,3 +87,15 @@ UNINSTALL_FAIL_ON_COMMIT_TRIGGER = [
     "DROP TRIGGER IF EXISTS test_fail_on_commit ON data_dict_registry",
     "DROP FUNCTION IF EXISTS test_fail_on_commit()",
 ]
+
+
+async def insert_test_application(session: AsyncSession, name: str, location_json: str) -> int:
+    """
+    Registers an application for a test (init.sql, the source of truth of the seed data, is never changed):
+    rolled back with the test session, or removed by the fixture that committed it. Returns its id.
+    """
+    result = await session.execute(text(
+        "INSERT INTO registry_applications (name_application, description_application, type_application_id, location_application) "
+        "VALUES (:name, 'test application', (SELECT min(definition_id) FROM type_applications_definition), CAST(:location AS JSONB)) "
+        "RETURNING application_id"), {"name": name, "location": location_json})
+    return result.scalar_one()

@@ -2,7 +2,6 @@ import logging
 from typing import Annotated, Any, Callable, Coroutine, Dict, List, Optional
 from fastapi import APIRouter, Body, HTTPException, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse
 from fastapi.routing import APIRoute
 from resources_orchester.domain.api_dtos.messages_request_dto import EXAMPLE_REQUEST, MessagesRequestDTO
 from resources_orchester.domain.api_dtos.resource_access_dto import (
@@ -20,7 +19,7 @@ from resources_orchester.domain.exception.infrastructure_exceptions import (
     MessagingException,
     PersistenceException,
 )
-from resources_orchester.infrastructure.api_router.web_manger import root_page
+from resources_orchester.infrastructure.api_router.web_manger import legacy_root_page
 from resources_orchester.infrastructure.bootstrap.dependencies import (
     CreateMessageResourceService,
     ResourceAccessService,
@@ -43,13 +42,16 @@ CREATE_RESOURCE_EXAMPLES = {
     "contract_http": {"summary": "Contrato HTTP (json): campos", "value": EXAMPLE_REQUEST},
     "messaging": {"summary": "Mensajería (json): campos", "value": {
         "name": "orders_topic", "type": "messaging", "type_data": "json", "description": ["es_ES pedidos", "en_US orders"],
+        "process_apply_add": ["communication"],
         "resource": [{"name": "order_id", "type": "uuid", "description": ["identificador"]}]}},
     "bbdd": {"summary": "Base de datos (sql): código SQL", "value": {
         "name": "orders_table", "type": "bbdd", "type_data": "sql", "description": ["es_ES tabla de pedidos"],
+        "process_apply_add": ["datas"],
         "resource": [{"name": "create_orders", "type_command": "create", "description": "Crea la tabla de pedidos.",
                       "sql": "CREATE TABLE orders (\n    id BIGINT PRIMARY KEY\n);"}]}},
     "technical_context": {"summary": "Contexto técnico (md): documento", "value": {
         "name": "orders_architecture", "type": "technical_context", "type_data": "md", "description": ["es_ES arquitectura"],
+        "process_apply_add": ["context"],
         "resource": [{"name": "overview", "type_context": "technic", "description": "Visión general del servicio de pedidos.",
                       "context": "# Pedidos\n\nEl servicio publica en el topic `orders`."}]}},
     "invalid_combination": {"summary": "Inválido: technical_context solo admite md (400)", "value": {
@@ -124,7 +126,10 @@ async def create_message_resource_endpoint(
     201: recurso guardado en la base de datos. 202: base de datos no disponible, el recurso se ha
     guardado en el almacén alternativo (pendiente de persistir); su referencia va en X-Pending-Reference.
     400: la petición no es válida (p. ej. sin name, type ausente o desconocido, una combinación type /
-    type_data no permitida, entradas de resource que no son del modelo del type o un campo desconocido).
+    type_data no permitida, entradas de resource que no son del modelo del type o un campo desconocido), o
+    ninguna entrada de process_apply_add corresponde a una aplicación registrada (por su familly).
+    El recurso se asocia a todas las aplicaciones cuya familly (location_application ->> 'familly') es una de
+    las entradas de process_apply_add.
     """
     try:
         created_resource = await service.create_message_resource(payload_message)
@@ -147,6 +152,13 @@ async def create_message_resource_endpoint(
             }
         )
     except ValidationException as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"message": INVALID_REQUEST_MESSAGE, "detalle": e.message}
+        )
+    except NotFoundException as e:
+        # Ninguna entrada de process_apply_add corresponde a una aplicación registrada: nada se guarda ni se publica.
+        logger.warning(f"Recurso no creado para usuario {id_user}: {e.message}")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"message": INVALID_REQUEST_MESSAGE, "detalle": e.message}
@@ -290,7 +302,8 @@ def build_router(api_settings: ApiSettings) -> APIRouter:
                              "model": DataResources,
                              "description": "Base de datos no disponible: recurso guardado como pendiente (cabecera X-Pending-Reference)."},
                                     status.HTTP_400_BAD_REQUEST: {
-                             "description": "Petición no válida (name, type, type_data, resource...): "
+                             "description": "Petición no válida (name, type, type_data, resource...) o ninguna entrada "
+                                            "de process_apply_add corresponde a una aplicación registrada: "
                                             '{"detail": {"message", "detalle", "errors": [{"field", "message"}]}}. '
                                             "Nada se guarda ni se publica."}})
     router.add_api_route(api_settings.search_resource, search_resources_endpoint, methods=["GET"],
@@ -301,8 +314,8 @@ def build_router(api_settings: ApiSettings) -> APIRouter:
                          response_model=ResourceAccessListResponseDTO, status_code=status.HTTP_200_OK)
     router.add_api_route(api_settings.similar_resource_access, similar_resource_access_endpoint, methods=["GET"],
                          response_model=ResourceAccessSimilarResponseDTO, status_code=status.HTTP_200_OK)
-    router.add_api_route("/root_view", root_page, methods=["GET"],
-                         response_class=HTMLResponse)
+    # The page moved to /root_view (web router, without the API prefix): the old address redirects there.
+    router.add_api_route("/root_view", legacy_root_page, methods=["GET"], include_in_schema=False)
     return router
 
 

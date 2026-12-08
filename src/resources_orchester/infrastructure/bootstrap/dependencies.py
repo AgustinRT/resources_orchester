@@ -25,11 +25,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from resources_orchester.application.ports.inbound.apply_resource_update_port_in import ApplyResourceUpdatePortIn
 from resources_orchester.application.ports.inbound.create_message_resource_port_in import CreateMessageResourcePortIn
+from resources_orchester.application.ports.inbound.list_resources_port_in import ListResourcesPortIn
+from resources_orchester.application.ports.inbound.resource_detail_port_in import ResourceDetailPortIn
 from resources_orchester.application.ports.inbound.resource_access_port_in import ResourceAccessPortIn
 from resources_orchester.application.ports.inbound.search_resources_port_in import SearchResourcesPortIn
 from resources_orchester.application.ports.outbound.application_query_port_out import ApplicationQueryPortOut
 from resources_orchester.application.ports.outbound.event_outbox_port_out import EventOutboxPortOut
 from resources_orchester.application.ports.outbound.pending_message_store_port_out import PendingMessageStorePortOut
+from resources_orchester.application.ports.outbound.pending_resource_query_port_out import PendingResourceQueryPortOut
 from resources_orchester.application.ports.outbound.pending_resource_store_port_out import PendingResourceStorePortOut
 from resources_orchester.application.ports.outbound.reference_command_port_out import ReferenceCommandPortOut
 from resources_orchester.application.ports.outbound.reference_query_port_out import ReferenceQueryPortOut
@@ -38,6 +41,8 @@ from resources_orchester.application.ports.outbound.resource_query_port_out impo
 from resources_orchester.application.ports.outbound.unit_of_work_port import UnitOfWorkPort
 from resources_orchester.application.use_cases.apply_resource_update import ApplyResourceUpdate
 from resources_orchester.application.use_cases.create_message_resource import CreateMessageResource
+from resources_orchester.application.use_cases.get_resource_detail import GetResourceDetail
+from resources_orchester.application.use_cases.list_resources import ListResources
 from resources_orchester.application.use_cases.manage_resource_access import ManageResourceAccess
 from resources_orchester.application.use_cases.search_resources import SearchResources
 from resources_orchester.infrastructure.bootstrap.dependency_monitor import POSTGRES, DependencyMonitor
@@ -51,6 +56,7 @@ from resources_orchester.infrastructure.persistence.repositories.application_rep
 from resources_orchester.infrastructure.persistence.repositories.outbox_repository import OutboxRepository
 from resources_orchester.infrastructure.persistence.repositories.reference_repository import ReferenceRepository
 from resources_orchester.infrastructure.persistence.repositories.resource_access_repository import ResourceAccessRepository
+from resources_orchester.infrastructure.persistence.samples.file_application_repository import FileApplicationRepository
 from resources_orchester.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
 
 
@@ -105,6 +111,16 @@ def get_database(request: Request) -> DatabaseManager:
 def get_pending_resource_store(settings: Annotated[Settings, Depends(get_settings)]) -> PendingResourceStorePortOut:
     """Alternative persistence used while the database is unavailable (files under PENDING_RESOURCES_DIR)."""
     return FilePendingResourceStore(settings.pending_resources.dir)
+
+
+def get_pending_resource_query(settings: Annotated[Settings, Depends(get_settings)]) -> PendingResourceQueryPortOut:
+    """The resources kept by the alternative persistence (files under PENDING_RESOURCES_DIR), read side."""
+    return FilePendingResourceStore(settings.pending_resources.dir)
+
+
+def get_fallback_application_query(settings: Annotated[Settings, Depends(get_settings)]) -> ApplicationQueryPortOut:
+    """Registered applications used while the database is unavailable (file SAMPLE_APPLICATIONS_FILE)."""
+    return FileApplicationRepository(settings.sample_applications.file)
 
 
 def get_kafka_available(request: Request) -> bool:
@@ -188,16 +204,36 @@ def get_create_message_resource(database_available: DatabaseAvailable, kafka_ava
                                 unit_of_work: UnitOfWork, application_query: ApplicationQueryPort,
                                 reference_command: ReferenceCommandPort, event_outbox: EventOutboxPort,
                                 pending_store: Annotated[PendingResourceStorePortOut, Depends(get_pending_resource_store)],
-                                pending_messages: Annotated[PendingMessageStorePortOut, Depends(get_pending_message_store)]
+                                pending_messages: Annotated[PendingMessageStorePortOut, Depends(get_pending_message_store)],
+                                fallback_applications: Annotated[ApplicationQueryPortOut, Depends(get_fallback_application_query)]
                                 ) -> CreateMessageResourcePortIn:
     """
-    No DatabaseRequired gate: while the database is unavailable the use case keeps the resource in the
-    pending store, and while the Kafka broker is unavailable it also keeps its message in the pending-messages store.
+    No DatabaseRequired gate: while the database is unavailable the use case validates the applications
+    against the sample applications file and keeps the resource in the pending store, and while the Kafka
+    broker is unavailable it also keeps its message in the pending-messages store.
     """
     return CreateMessageResource(unit_of_work=unit_of_work, application_query_port_out=application_query,
                                  reference_command_port_out=reference_command, event_outbox_port_out=event_outbox,
                                  pending_resource_store=pending_store, database_available=database_available,
-                                 pending_message_store=pending_messages, broker_available=kafka_available)
+                                 pending_message_store=pending_messages, broker_available=kafka_available,
+                                 fallback_application_query=fallback_applications)
+
+
+def get_list_resources(database_available: DatabaseAvailable, resource_query: ResourceQueryPort,
+                       pending_resources: Annotated[PendingResourceQueryPortOut, Depends(get_pending_resource_query)]
+                       ) -> ListResourcesPortIn:
+    """No DatabaseRequired gate: while the database is unavailable the pending resources (files) are listed instead."""
+    return ListResources(resource_query_port_out=resource_query, pending_resource_query=pending_resources,
+                         database_available=database_available)
+
+
+def get_resource_detail(database_available: DatabaseAvailable, resource_query: ResourceQueryPort,
+                        pending_resources: Annotated[PendingResourceQueryPortOut, Depends(get_pending_resource_query)],
+                        fallback_applications: Annotated[ApplicationQueryPortOut, Depends(get_fallback_application_query)]
+                        ) -> ResourceDetailPortIn:
+    """Same source as the list: the database, or the pending files (and the sample applications file) without it."""
+    return GetResourceDetail(resource_query_port_out=resource_query, pending_resource_query=pending_resources,
+                             fallback_application_query=fallback_applications, database_available=database_available)
 
 
 def get_search_resources(_: DatabaseRequired, resource_query: ResourceQueryPort) -> SearchResourcesPortIn:
@@ -215,6 +251,8 @@ def get_resource_access_service(_: DatabaseRequired, unit_of_work: UnitOfWork, r
 
 CreateMessageResourceService = Annotated[CreateMessageResourcePortIn, Depends(get_create_message_resource)]
 SearchResourcesService = Annotated[SearchResourcesPortIn, Depends(get_search_resources)]
+ListResourcesService = Annotated[ListResourcesPortIn, Depends(get_list_resources)]
+ResourceDetailService = Annotated[ResourceDetailPortIn, Depends(get_resource_detail)]
 ResourceAccessService = Annotated[ResourceAccessPortIn, Depends(get_resource_access_service)]
 
 

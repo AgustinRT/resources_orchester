@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 
 from fastapi import FastAPI
 
+from resources_orchester.domain.exception.domain_exceptions import NotFoundException
 from resources_orchester.domain.exception.infrastructure_exceptions import MessagingException, PersistenceException
 from resources_orchester.domain.model.data_resources import DataResources
 from resources_orchester.infrastructure.bootstrap.dependencies import get_create_message_resource
@@ -53,7 +54,7 @@ async def test_e2e_happy_path_create_message_resource(app, mock_resource_manager
         "description": ["es_ES test topic", "en_US test topic"],
         "type": "messaging",
         "type_data": "json",
-        "process_apply_add": ["processing_a"],
+        "process_apply_add": ["communication"],
         "process_apply_del": [],
         "resource": [{"name": "key", "type": "str", "description": ["Key field"]}]
     }
@@ -63,7 +64,7 @@ async def test_e2e_happy_path_create_message_resource(app, mock_resource_manager
         name="new_kafka_topic",
         description={"es_ES": "test topic", "en_US": "test topic"}, 
         competence="messaging",
-        process_apply=["processing_a"], 
+        process_apply=["communication"], 
         type_data="json", 
         fields=[{"name": "key", "type": "str", "description": {"es_ES": "Key field"}}]
     )
@@ -213,3 +214,20 @@ async def test_e2e_persistence_failure_returns_500(app, mock_resource_manager):
     assert response.json()["detail"]["message"] == "No se ha podido guardar el recurso; no se ha creado ni notificado."
     assert "commit rejected" not in response.text  # internal details are logged, not returned
 
+
+@pytest.mark.asyncio
+async def test_e2e_no_valid_application_returns_400(app, mock_resource_manager):
+    """
+    Ninguna entrada de process_apply_add corresponde a una aplicación registrada: el caso de uso lanza
+    NotFoundException (no ha guardado nada) y el endpoint responde 400 con el motivo.
+    """
+    payload = {"name": "orphan", "type": "messaging", "type_data": "json", "description": ["es_ES d", "en_US d"],
+               "process_apply_add": ["context"], "resource": []}
+    reason = "El recurso 'orphan' no se ha creado: ninguna entrada de process_apply_add ['context'] ..."
+    mock_resource_manager.create_message_resource = AsyncMock(side_effect=NotFoundException(reason))
+
+    async with _client(app) as client:
+        response = await client.post(_create_url(app, "user400"), json=payload)
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == {"message": "Petición no válida; el recurso no se ha creado.", "detalle": reason}

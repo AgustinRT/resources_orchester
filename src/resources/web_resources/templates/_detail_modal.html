@@ -1,0 +1,56 @@
+{# Detail window of a resource (root_view?resource=<reference>). #}
+    <div class="modal-layer">
+        <a class="modal-backdrop" href="{{ close_url }}" aria-label="Close the detail" tabindex="-1"></a>
+        <section class="modal" role="dialog" aria-modal="true" aria-labelledby="detail-name">
+            <div class="modal-actions">
+                <a class="brutal-button modal-close" href="{{ close_url }}">Close</a>
+            </div>
+            {% if detail %}
+            {% set resource = detail.resource %}
+            <header class="detail-header">
+                <h2 class="detail-name" id="detail-name">{{ resource.name }}</h2>
+                <span class="resource-tag detail-type-data" title="type_data">{{ resource.type_data }}</span>
+                <span class="resource-tag detail-competence" title="competence">{{ resource.competence }}</span>
+            </header>
+            <div class="detail-body">
+                <div class="detail-row">
+                    <section class="detail-description" aria-labelledby="detail-description-label">
+                        <h3 class="detail-label" id="detail-description-label">Description</h3>
+                        <dl class="resource-description">
+                            {% for language, text in resource.description.items() %}
+                            <div class="resource-description-entry">
+                                <dt>{{ language }}</dt>
+                                <dd>{{ text }}</dd>
+                            </div>
+                            {% endfor %}
+                        </dl>
+                    </section>
+                    <section class="detail-process-apply" aria-labelledby="detail-process-apply-label">
+                        <h3 class="detail-label" id="detail-process-apply-label" title="process_apply">Applications</h3>
+                        <ul class="detail-applications">
+                            {% for application in detail.applications %}
+                            <li class="detail-application">{{ application.name }}</li>
+                            {% else %}
+                            <li class="detail-application detail-empty">none</li>
+                            {% endfor %}
+                        </ul>
+                    </section>
+                </div>
+                <div class="detail-content">
+                    <label class="detail-label" for="detail-content-text">Content</label>
+                    <textarea class="detail-content-text" id="detail-content-text" readonly spellcheck="false" wrap="off">{{ content }}</textarea>
+                </div>
+            </div>
+            {% else %}
+            <header class="detail-header">
+                <h2 class="detail-name" id="detail-name">Resource not found</h2>
+            </header>
+            <p class="detail-not-found">The resource does not exist any more (or the list changed). Close this window to see the current list.</p>
+            {% endif %}
+        </section>
+    </div>
+    <script>
+        document.addEventListener("keydown", function (event) {
+            if (event.key === "Escape" || event.key === "Esc") { window.location.href = {{ close_url | tojson }}; }
+        });
+    </script>

@@ -79,7 +79,8 @@ async def _requests_while_degraded(app: FastAPI) -> dict:
             "health": await client.get("/health"),
             "search": await client.get(app.url_path_for("search_resources_endpoint"), params={"name": "x"}),
             "create": await client.post(app.url_path_for("create_message_resource_endpoint", id_user="u"),
-                                        json={"name": "n", "type": "messaging", "type_data": "json", "description": ["es_ES d"], "resource": []}),
+                                        json={"name": "n", "type": "messaging", "type_data": "json", "description": ["es_ES d"],
+                                              "process_apply_add": ["communication"], "resource": []}),
             "accesses": await client.get(app.url_path_for("search_resource_access_endpoint"), params={"username": "x"}),
         }
 
@@ -259,7 +260,7 @@ async def test_consumer_holds_messages_while_the_database_is_unavailable(monkeyp
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("truncate_resource_tables")     # the resource created once the database is back is committed
-async def test_postgres_reachable_later_is_used_without_restart(database_settings: DatabaseSettings, tmp_path):
+async def test_postgres_reachable_later_is_used_without_restart(database_settings: DatabaseSettings, tmp_path, family_applications):
     """
     Started while PostgreSQL is unreachable: queries 503, creating a resource writes a pending file (202).
     Once reachable the same process serves normally: queries 200, creating stores in the database (201, no file).
@@ -270,7 +271,8 @@ async def test_postgres_reachable_later_is_used_without_restart(database_setting
                          pending_resources=PendingResourceSettings(dir=tmp_path))
     search_url = app.url_path_for("search_resources_endpoint")
     create_url = app.url_path_for("create_message_resource_endpoint", id_user="u")
-    payload = {"name": f"late_{uuid.uuid4().hex[:8]}", "type": "messaging", "type_data": "json", "description": ["es_ES d"], "resource": []}
+    payload = {"name": f"late_{uuid.uuid4().hex[:8]}", "type": "messaging", "type_data": "json", "description": ["es_ES d"],
+               "process_apply_add": ["communication"], "resource": []}
 
     # The forwarder outlives the lifespan (the pool is disposed first) and then drops whatever is
     # still connected: closing it waits for every proxied connection, and a health check cancelled

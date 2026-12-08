@@ -5,7 +5,7 @@
                 "type_application_id": 1,
                 "location_application": {"region": "eu-west-1",
                                         "group": "question_procesor",
-                                        "familly": "ms_order"}
+                                        "familly": "communication"}
         },
         {
                 "name_application": "MS_listener_question",
@@ -13,6 +13,6 @@
                 "type_application_id": 2,
                 "location_application": {"region": "eu-west-1",
                                         "group": "question_procesor",
-                                        "familly": "ms_procesor"}
+                                        "familly": "datas"}
         }
 ]

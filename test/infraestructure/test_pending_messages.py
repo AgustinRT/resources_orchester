@@ -38,7 +38,7 @@ from test.infraestructure.test_degraded_mode import _unconfigured_database, _unr
 from test.infraestructure.test_dependency_monitor import SwitchableProbe
 
 PAYLOAD = {"name": "orders_topic", "type": "messaging", "type_data": "json", "description": ["es_ES pedidos", "en_US orders"],
-           "process_apply_add": ["billing"], "resource": [{"name": "order_id", "type": "uuid", "description": ["identificador"]}]}
+           "process_apply_add": ["communication"], "resource": [{"name": "order_id", "type": "uuid", "description": ["identificador"]}]}
 MESSAGE_FILE = re.compile(r"^orders_topic_\d{8}T\d{6}\.\d{6}Z(_\d+)?\.json$")
 
 
@@ -66,7 +66,7 @@ def _assert_is_the_message_of_the_payload(message_file: Path) -> MessageResource
     message = MessageResourcePayload.model_validate_json(message_file.read_text(encoding="utf-8"))
     assert message.source == "orders_topic"
     assert message.family_resource.value == "communication" and message.type_resource.value == "messaging"
-    assert (message.content.competence, message.content.type_data, message.content.process_apply) == ("messaging", "json", ["billing"])
+    assert (message.content.competence, message.content.type_data, message.content.process_apply) == ("messaging", "json", ["communication"])
     assert message.content.description == {"es_ES": "es_ES pedidos", "en_US": "en_US orders"}
     assert [field["name"] for field in message.content.fields] == ["order_id"]
     return message

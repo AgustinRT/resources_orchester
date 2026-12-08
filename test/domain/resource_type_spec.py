@@ -47,10 +47,14 @@ def entry_for(resource_type: str) -> dict:
     return ENTRY_BY_MODEL[SPEC_FIELD_MODEL[resource_type]]
 
 
+# A FamilyResource value: the applications of the tests (in-memory doubles) are found by it.
+APPLICATION_FAMILY = "communication"
+
+
 def request(**overrides) -> dict:
-    """A valid creation request body (contract_http/json with one field), with ``overrides``."""
+    """A valid creation request body (contract_http/json with one field, linked to the "communication" family), with ``overrides``."""
     return {"name": "foo_resource", "type": "contract_http", "type_data": "json", "description": ["es_ES d", "en_US d"],
-            "resource": [FIELD_ENTRY], **overrides}
+            "process_apply_add": [APPLICATION_FAMILY], "resource": [FIELD_ENTRY], **overrides}
 
 
 def request_for(resource_type: str, type_data: str, **overrides) -> dict:

@@ -3,6 +3,7 @@ from typing import Annotated, Any, Dict, List, Mapping, Optional, Type
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, ValidationInfo, field_validator
 
 from resources_orchester.domain.enum.data_use import DataUse
+from resources_orchester.domain.enum.family_resources import FamilyResource
 from resources_orchester.domain.enum.type_data import ResourceTypeData
 from resources_orchester.domain.model.context_data_resource import ContextDataResource
 from resources_orchester.domain.model.data_field_resource import DataFieldResource
@@ -47,7 +48,7 @@ EXAMPLE_REQUEST: Dict[str, Any] = {
     "type": "contract_http",
     "type_data": "json",
     "description": ["es_ES contrato del endpoint de pedidos", "en_US orders endpoint contract"],
-    "process_apply_add": ["billing"],
+    "process_apply_add": ["communication"],
     "resource": [{"name": "order_id", "type": "uuid", "description": ["identificador del pedido"],
                   "validations": ["not null"]}],
 }
@@ -78,7 +79,11 @@ class MessagesRequestDTO(BaseModel):
         ..., description=f"Tipo de dato que contiene el recurso (obligatorio): DataResources.type_data. "
                          f"Valores válidos según 'type': {valid_type_data_table()}.")
     description: List[str] = Field(..., description="Descripción detallada en formato de lista (primera entrada: es_ES, última: en_US).")
-    process_apply_add: Optional[List[str]] = Field(None, description="Procesos a los que se debe añadir este recurso.")
+    process_apply_add: Optional[List[FamilyResource]] = Field(
+        None, description=f"Familias (FamilyResource: {', '.join(f.value for f in FamilyResource)}) de las aplicaciones a "
+                          "las que se asocia el recurso (location_application ->> 'familly'). Se asocia a todas las "
+                          "aplicaciones de cada familia; un valor que no es una FamilyResource, o ninguna entrada que "
+                          "corresponda a una aplicación registrada, responde 400 y el recurso no se crea.")
     process_apply_del: Optional[List[str]] = Field(None, description="Procesos de los que se debe eliminar la asociación.")
     resource: List[Dict[str, Any]] = Field(
         default_factory=list,

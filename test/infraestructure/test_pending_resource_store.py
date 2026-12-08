@@ -125,3 +125,95 @@ async def test_a_read_only_folder_raises_persistence_exception(tmp_path):
             await FilePendingResourceStore(tmp_path / "pending").save_pending(_resource())
     finally:
         tmp_path.chmod(0o700)
+
+
+# --- list_pending / get_pending: the pending resources read back (web page without database) ----------------
+
+def _plain(resources) -> list:
+    """The DataResources part of PendingDataResources (without the pending reference)."""
+    return [DataResources.model_validate(r.model_dump(exclude={"pending_reference"})) for r in resources]
+
+
+@pytest.mark.asyncio
+async def test_list_pending_reads_back_every_saved_resource_with_its_reference_ordered_by_name(tmp_path):
+    store = FilePendingResourceStore(tmp_path)
+    saved = [_resource("orders_topic"), _resource("accounts_table", "bbdd", "sql"), _resource("guide", "technical_context", "md")]
+    references = {resource.name: await store.save_pending(resource) for resource in saved}
+
+    listed = await store.list_pending()
+
+    assert _plain(listed) == sorted(saved, key=lambda resource: resource.name)
+    assert [r.pending_reference for r in listed] == [references[r.name] for r in listed], "the reference save_pending gave"
+
+
+@pytest.mark.asyncio
+async def test_list_pending_keeps_homonyms_in_creation_order(tmp_path):
+    moments = iter([datetime(2026, 1, 1, tzinfo=timezone.utc), datetime(2026, 1, 2, tzinfo=timezone.utc)])
+    store = FilePendingResourceStore(tmp_path, clock=lambda: next(moments))
+    first, second = _resource("orders_topic"), _resource("orders_topic")
+    await store.save_pending(first)
+    await store.save_pending(second)
+
+    assert _plain(await store.list_pending()) == [first, second]
+
+
+@pytest.mark.asyncio
+async def test_list_pending_without_folder_or_files_is_empty(tmp_path):
+    assert await FilePendingResourceStore(tmp_path / "not_created_yet").list_pending() == []
+    assert await FilePendingResourceStore(tmp_path).list_pending() == []
+
+
+@pytest.mark.asyncio
+async def test_list_pending_skips_unreadable_files_and_writes_in_progress(tmp_path, caplog):
+    store = FilePendingResourceStore(tmp_path)
+    good = _resource("orders_topic")
+    await store.save_pending(good)
+    folder = tmp_path / "messaging" / "json"
+    (folder / "broken_20260101T000000.000000Z.json").write_text("{not json", encoding="utf-8")
+    (folder / "other_20260101T000000.000000Z.json").write_text('{"name": "only a name"}', encoding="utf-8")
+    (folder / ".abc123.tmp").write_text(good.model_dump_json(), encoding="utf-8")          # write in progress
+    (folder / ".hidden.json").write_text(good.model_dump_json(), encoding="utf-8")
+    (folder / "notes.txt").write_text("not a resource", encoding="utf-8")
+
+    assert _plain(await store.list_pending()) == [good]
+    assert sum("broken_" in record.getMessage() or "other_" in record.getMessage() for record in caplog.records) == 2
+
+
+@pytest.mark.asyncio
+async def test_get_pending_returns_the_resource_of_a_reference(tmp_path):
+    store = FilePendingResourceStore(tmp_path)
+    resource = _resource("orders_topic")
+    reference = await store.save_pending(resource)
+
+    found = await store.get_pending(reference)
+
+    assert found is not None and found.pending_reference == reference
+    assert _plain([found]) == [resource]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reference", ["", "missing.json", "messaging/json", "messaging/json/../json/x.json",
+                                       "../outside.json", "/etc/passwd", "messaging/json/.hidden.json",
+                                       "messaging/json/notes.txt", "messaging/json/broken.json"])
+async def test_get_pending_of_anything_else_is_none(tmp_path, reference):
+    store = FilePendingResourceStore(tmp_path / "pending")
+    await store.save_pending(_resource("orders_topic"))
+    folder = tmp_path / "pending" / "messaging" / "json"
+    (folder / ".hidden.json").write_text(_resource("hidden").model_dump_json(), encoding="utf-8")
+    (folder / "notes.txt").write_text(_resource("notes").model_dump_json(), encoding="utf-8")
+    (folder / "broken.json").write_text("{", encoding="utf-8")
+    (tmp_path / "outside.json").write_text(_resource("outside").model_dump_json(), encoding="utf-8")
+
+    assert await store.get_pending(reference) is None
+
+
+@pytest.mark.asyncio
+async def test_links_that_lead_out_of_the_folder_are_neither_listed_nor_read(tmp_path):
+    store = FilePendingResourceStore(tmp_path / "pending")
+    await store.save_pending(_resource("orders_topic"))
+    outside = tmp_path / "secret.json"
+    outside.write_text(_resource("secret").model_dump_json(), encoding="utf-8")
+    (tmp_path / "pending" / "messaging" / "json" / "link.json").symlink_to(outside)
+
+    assert [r.name for r in await store.list_pending()] == ["orders_topic"]
+    assert await store.get_pending("messaging/json/link.json") is None

@@ -85,7 +85,7 @@ sequenceDiagram
     Client->>API: POST /v1/resources/{id_user}/messages/create
     API->>UC: await create_message_resource(DTO)
     UC->>UoW: async with unit_of_work
-    UC->>Ports: get_application_by_name, save reference, link application
+    UC->>Ports: get_applications_by_familly (each process_apply_add entry), save reference, link each application
     UC->>Ports: outbox.add(ResourceUpdatedEvent)
     Ports->>DB: INSERT resource + link + outbox row (same transaction)
     UC->>UoW: await commit()
@@ -128,7 +128,8 @@ The project follows a "Real Integration" approach:
 | `type` | `DataUse` | **required**: `messaging`, `bbdd`, `contract_http`, `functional_context`, `technical_context`, `template_code`, `template_visual` | `DataResources.competence` |
 | `type_data` | enum | **required**, must be valid for `type` (table below) | `DataResources.type_data` |
 | `description` | list of strings | **required** (first item: `es_ES`, last item: `en_US`) | `DataResources.description` |
-| `process_apply_add` / `process_apply_del` | list of strings | optional | |
+| `process_apply_add` | list of `FamilyResource` (`communication`, `context`, `datas`) | families of the applications to link (see below); any other value, or no entry that finds an application, is a `400` and the resource is **not created** | links in `link_dict_application` |
+| `process_apply_del` | list of strings | optional (not used when creating) | |
 | `resource` | list of objects | optional (default `[]`); every entry is the model of `type` (table below) | `DataResources.fields` |
 
 One table drives everything (`TYPE_RULES` in `domain/model/resource_type_rules.py`): request validation, building the
@@ -163,11 +164,30 @@ unknown fields (including the removed `fields_add` / `fields_del`); a body that 
 ```jsonc
 // 201/202: a SQL resource
 {"name": "orders_table", "type": "bbdd", "type_data": "sql", "description": ["es_ES tabla de pedidos"],
+ "process_apply_add": ["datas"],
  "resource": [{"name": "create_orders", "type_command": "create", "description": "Crea la tabla de pedidos.",
                "sql": "CREATE TABLE orders (id BIGINT PRIMARY KEY);"}]}
 // 400: technical_context only allows md
 {"name": "foo_resource", "type": "technical_context", "type_data": "sql", "description": ["es_ES d"]}
 ```
+
+**Applications of a new resource (`process_apply_add`).** Every entry is a `FamilyResource` value
+(`domain/enum/family_resources.py`: `communication`, `context`, `datas`); any other value (free text, another case)
+is rejected with `400` before the use case runs. The applications of an entry are
+
+```sql
+SELECT ra.* FROM registry_applications ra WHERE :entry = ra.location_application ->> 'familly';
+```
+
+(`ApplicationQueryPortOut.get_applications_by_familly`; the entry is a bound parameter). The key is spelled `familly` everywhere
+(database, `sample_applications.json`, code), as the data defines it. The resource is linked
+(`link_dict_application`) **once to every application found**: an entry may find several applications and several
+entries may find the same one. Matching is exact and an application without the key `familly` in
+`location_application` never matches. Entries that find no application are logged and skipped. If **no entry finds an
+application** (or `process_apply_add` is missing/empty) the use case raises `NotFoundException` before writing
+anything: no resource, no link, no event, and the endpoint answers **`400`**
+(`{"detail": {"message": "Petición no válida; el recurso no se ha creado.", "detalle": "...process_apply_add..."}}`).
+The same rule is applied while the database is unavailable, against the sample applications file (section 9).
 
 **Content of a resource (`DataResources.fields`):** each entry is one of the three domain models
 (`domain/model/resource_field.py`), chosen by its keys when it comes as JSON (database, pending files, Kafka):
@@ -200,6 +220,47 @@ The flow follows the same hexagonal layering: router → `SearchResources.search
 See [`docs/dependency_injection_review.md`](docs/dependency_injection_review.md) for the dependency
 injection analysis and the improvement plan.
 
+## 5.1. Web page: resource list (`/root_view`)
+
+Open `http://localhost:8000/root_view` in a browser (the old address `/v1/resources/root_view` redirects there).
+
+* **Title** "Resource List" (left), then a **scrollable list** of every existing resource and, at the bottom, the
+  **"create new"** button. The list is 82.5 % of the screen width (75 % + 10 %), with a 4px border, and at most 50 % of its height, centered; on short
+  screens it gets smaller so the title and the button stay visible. No resources: the list is empty.
+* **Each item**: `name`, `competence` and `type_data` (tags) and the `description` (one line per language).
+* **Source** (shown under the title): with the database, the stored resources (`ResourceQueryPortOut.list_data_resources`,
+  ordered by name); while it is unavailable, the pending files of `PENDING_RESOURCES_DIR`
+  (`src/temp_resource/persist_pending/`), read back as `DataResources` (`PendingResourceQueryPortOut.list_pending`).
+  A file that cannot be read is logged and skipped. A resource created meanwhile appears on the next load.
+* **Detail window**: clicking an item (each item is a link to `/root_view?resource=<reference>`) opens a pop-up over
+  the list, 80 % of the screen width and 75 % of its height: `name` (top-left), then `type_data` and `competence`;
+  below, the `description` (2/3 of the width) and, to its right, the applications of `process_apply` (a vertical list
+  of `Application.name`); below both, **Content**: a read-only text box with the `fields` as text (SQL and documents
+  exactly as stored). **Close** (top-right), a click outside the window or Escape go back to the list, scrolled to the
+  item. The reference is the `dictionary_id` (database) or the pending reference (pending files); an unknown one
+  answers `404` with a "Resource not found" window. Applications: with the database, the ones the resource is linked
+  to (`link_dict_application`); for a pending resource (not linked yet), those of its `process_apply` families found
+  in `SAMPLE_APPLICATIONS_FILE`, with the rule used to accept it. Works without JavaScript (links); Escape uses a few
+  lines of it.
+* **"Create New"** (below the list, centered, always visible) opens the **creation window** (`/root_view/create`):
+  the fields of the detail window as a form. `name`; `type_data` and `competence` (combo boxes; only the `type_data`
+  valid for the competence can be chosen); `description` in es_ES and en_US; `process_apply` (combo box, one or
+  several `FamilyResource` values); **Content**: the entries as JSON, as in the API's `resource` (the keys and an
+  example of the chosen competence are shown). **Create** (left of **Close**) posts it: the form becomes the same
+  `MessagesRequestDTO` and goes through the same use case as `POST /v1/resources/{id_user}/messages/create` (with the
+  database, or as pending without it). Every field is mandatory: a problem re-opens the window (`400`) with the values
+  entered, a message next to each wrong field and a list of all of them; nothing is created. Success: `303` to the list,
+  with a notice. A click outside the window does not close it (what was typed would be lost). The user of the API URL
+  is `root_view` (the form has no user field).
+* Layers: `web_manger.py` (HTML adapter, `build_web_router`) -> `ListResourcesPortIn` / `ResourceDetailPortIn` ->
+  `ListResources` / `GetResourceDetail` (use cases) -> `ResourceQueryPortOut` (`ReferenceRepository`) /
+  `PendingResourceQueryPortOut` (`FilePendingResourceStore`) / `ApplicationQueryPortOut` (sample applications file).
+  The text of the Content box: `resource_presenter.py`; the creation form -> request: `resource_form.py`.
+  Templates: `init.html` (page), `_detail_modal.html`, `_create_modal.html`.
+  Template `src/resources/web_resources/templates/init.html`, styles `src/resources/web_resources/static/main_style.css`
+  (started from `src/resources/sample_style/initial_style.html`); both are located relative to the package, so the
+  server can be started from any directory. Resource data is always HTML-escaped.
+
 ## 6. Configuration & Runtime
 
 Configuration is loaded **once at startup** with `pydantic-settings`
@@ -216,6 +277,7 @@ dotenv files, which are located relative to the package (the working directory d
 | Dependency checks (section 9) | `HEALTH_CHECK_TIMEOUT_SECONDS` (default `5`), `HEALTH_RECHECK_INTERVAL_SECONDS` (default `10`) | none (env vars or defaults) |
 | Pending resources (section 9) | `PENDING_RESOURCES_DIR` (default `src/temp_resource/persist_pending`; a relative path is taken from the project root) | none (env vars or defaults) |
 | Pending messages (section 9) | `PENDING_MESSAGES_DIR` (default `src/temp_resource/message_pending`; a relative path is taken from the project root) | none (env vars or defaults) |
+| Sample applications (section 9) | `SAMPLE_APPLICATIONS_FILE` (default `src/temp_resource/samples_logic/applications_object/sample_applications.json`; a relative path is taken from the project root) | none (env vars or defaults) |
 
 Run locally with `uv run fastapi dev src/main.py` (or `uv run uvicorn src.main:app`).
 
@@ -370,6 +432,14 @@ e.g.   src/temp_resource/persist_pending/messaging/json/orders_topic_20261127T23
   the processing time in UTC (`YYYYMMDDTHHMMSS.ffffffZ`), so the files sort chronologically.
 * Nothing is written to the database and no Kafka event is recorded: the resource is **pending** until it is
   persisted later (not automatic yet). Queries do not see pending resources.
+* **Applications:** `process_apply_add` is validated with the same rule as with the database (section 4.5), against
+  the registered applications of the file `SAMPLE_APPLICATIONS_FILE` (default
+  `src/temp_resource/samples_logic/applications_object/sample_applications.json`, a list of `registry_applications`
+  rows: `name_application`, `description_application`, `type_application_id`, `location_application`, optional
+  `application_id`, otherwise the 1-based position). No valid entry: `400` and no file is written. The file is read
+  on every request (editing it needs no restart); if it is missing or malformed the client gets `500`. No link is
+  created while pending: the file keeps `process_apply` as sent, for the later persistence. Layers:
+  `ApplicationQueryPortOut` ← `FileApplicationRepository` (`infrastructure/persistence/samples/`).
 * Names come from the request, so every path part is sanitized (`../x` or `/` cannot leave the folder; other
   characters become `_`). Writes are atomic (never a half-written file) and never overwrite each other (same name
   and timestamp: `_1`, `_2`... suffix). If the file cannot be written the client gets `500`.
@@ -405,7 +475,8 @@ Try it in a sandbox (no broker, no database): start the server, then
 
 ```bash
 curl -X POST localhost:8000/v1/resources/jdoe/messages/create -H 'Content-Type: application/json' \
-     -d '{"name": "orders_topic", "type": "messaging", "type_data": "json", "description": ["es_ES pedidos"]}'
+     -d '{"name": "orders_topic", "type": "messaging", "type_data": "json", "description": ["es_ES pedidos"],
+          "process_apply_add": ["communication"]}'
 ls src/temp_resource/message_pending/            # orders_topic_<timestamp>.json
 ```
 

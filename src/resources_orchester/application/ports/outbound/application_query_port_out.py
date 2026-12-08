@@ -1,5 +1,6 @@
 from typing import List, Optional, Protocol
 
+from resources_orchester.domain.enum.family_resources import FamilyResource
 from resources_orchester.domain.model.application import Application
 
 
@@ -16,4 +17,12 @@ class ApplicationQueryPortOut(Protocol):
 
     async def get_all_applications(self) -> List[Application]:
         """Every registered application, ordered by name."""
+        ...
+
+    async def get_applications_by_familly(self, family: FamilyResource) -> List[Application]:
+        """
+        Every application whose location familly is the value of ``family``, ordered by id ([] if none):
+        ``SELECT ra.* FROM registry_applications ra WHERE :family = ra.location_application ->> 'familly'``.
+        The comparison is exact (case-sensitive) and an application without a familly never matches.
+        """
         ...

@@ -1,10 +1,546 @@
-body {
-    height: 65vh;
+/* ==========================================================================
+   Resources orchestrator - web pages.
+   Starting point: src/resources/sample_style/initial_style.html (brutalist list).
+   ========================================================================== */
+
+:root {
+    --brutal-font-family: monospace, "Courier New", Courier;
+    --brutal-text-color: #000000;
+    --brutal-page-color: #c6c6c6;
+    --brutal-bg-color: #daf3ff;
+    --brutal-accent-color: #ffff00;
+    --brutal-border-width: 2px;
+    --brutal-border-strong-width: 4px;    /* containers that must stand out (the resource list box) */
+    --page-gap: 1.5rem;
+}
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+/* --- Page layout: title (top) / list (middle) / button (bottom), always inside the viewport. ---------- */
+
+body.resources-page {
+    margin: 0;
+    height: 100vh;
+    height: 100dvh;                       /* mobile browsers: the visible height */
+    display: flex;
+    flex-direction: column;
+    font-family: var(--brutal-font-family);
+    color: var(--brutal-text-color);
+    background-color: var(--brutal-page-color);
+}
+
+.page-header {
+    flex: none;
+    padding: var(--page-gap) var(--page-gap) 0;
+    text-align: left;
+}
+
+.page-title {
+    margin: 0;
+    font-size: 1.75rem;
+    font-weight: 700;
+}
+
+.data-source {
+    margin: 0.25rem 0 0;
+    font-size: 0.85rem;
+}
+
+/* Result of the last action (e.g. "Resource 'x' created."). */
+.notice {
+    display: inline-block;
+    margin: 0.5rem 0 0;
+    padding: 0.35rem 0.75rem;
+    font-size: 0.9rem;
+    font-weight: 700;
+    background-color: var(--brutal-accent-color);
+    border: var(--brutal-border-width) solid var(--brutal-text-color);
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* The middle takes the remaining height; the list is centered in it and shrinks before the title or the
+   button would leave the screen. */
+.page-main {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: var(--page-gap) 0;
+}
+
+.resource-list-box {
+    flex: 0 1 auto;
+    width: 82.5vw;                        /* 75 % of the screen width + 10 % (82.5 %), centered */
+    max-height: 50vh;                     /* at most 50 % of the screen height, centered */
+    max-height: 50dvh;
+    min-height: 0;                        /* may get smaller to keep the title and the button visible */
+    overflow-y: auto;
+    padding: 1rem;
+    background-color: var(--brutal-bg-color);
+    border: var(--brutal-border-strong-width) solid var(--brutal-text-color);
+}
+
+.resource-list-box:focus-visible {
+    outline: 3px solid var(--brutal-accent-color);
+    outline-offset: 2px;
+}
+
+.page-footer {
+    flex: none;
     display: flex;
     justify-content: center;
+    padding: 0 var(--page-gap) var(--page-gap);
+}
+
+/* --- Resource list (brutalist list of the template). ----------------------------------------------- */
+
+.resource-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.resource-item {
+    border: var(--brutal-border-width) solid var(--brutal-text-color);
+    background-color: var(--brutal-bg-color);
+}
+
+/* Every item opens its detail window (as in the template: the item is a link, inverted on hover). */
+.resource-link {
+    display: block;
+    padding: 1rem 1.25rem;
+    color: inherit;
+    text-decoration: none;
+    transition: background-color 0.1s linear, color 0.1s linear;
+}
+
+.resource-link:hover,
+.resource-link:focus-visible {
+    background-color: var(--brutal-text-color);
+    color: var(--brutal-bg-color);
+    outline: none;
+}
+
+.resource-link:hover .resource-tag,
+.resource-link:focus-visible .resource-tag {
+    color: var(--brutal-text-color);
+}
+
+.resource-item + .resource-item {
+    margin-top: 1rem;
+}
+
+/* Spacing with margins (not flex "gap"): the same result in older engines. */
+.resource-item-header {
+    display: flex;
+    justify-content: space-between;
     align-items: center;
-    /* Remove: background-color: ; */
-    color: rgb(1, 12, 21);
-    font-size: 65px;
-    font-family: monospace;
+    flex-wrap: wrap;
+    margin: -0.25rem 0 0.25rem;
+}
+
+.resource-item-header > * {
+    margin: 0.25rem 0;
+}
+
+.resource-name {
+    min-width: 0;
+    margin-right: 0.5rem;
+    font-size: 1.25rem;
+    font-weight: 700;
+    overflow-wrap: break-word;            /* long names (no spaces) wrap inside the item */
+    word-break: break-word;
+}
+
+.resource-tags {
+    display: flex;
+    flex-wrap: wrap;
+}
+
+.resource-tag + .resource-tag {
+    margin-left: 0.5rem;
+}
+
+.resource-tag {
+    padding: 0.25rem 0.5rem;
+    font-size: 0.9rem;
+    background-color: var(--brutal-accent-color);
+    border: 1px solid var(--brutal-text-color);
+}
+
+.resource-description {
+    margin: 0;
+}
+
+.resource-description-entry {
+    display: flex;
+}
+
+.resource-description dt {
+    flex: none;
+    margin-right: 0.75rem;
+    font-weight: 700;
+}
+
+.resource-description dd {
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: break-word;
+    word-break: break-word;
+}
+
+/* --- Button. ------------------------------------------------------------------------------------- */
+
+.brutal-button {
+    display: inline-block;
+    cursor: pointer;
+    line-height: normal;
+    padding: 0.75rem 1.5rem;
+    font-family: inherit;
+    font-size: 1rem;
+    font-weight: 700;
+    text-decoration: none;
+    color: var(--brutal-text-color);
+    background-color: var(--brutal-accent-color);
+    border: var(--brutal-border-width) solid var(--brutal-text-color);
+    box-shadow: 4px 4px 0 var(--brutal-text-color);
+    transition: background-color 0.1s linear, color 0.1s linear;
+}
+
+.brutal-button:hover,
+.brutal-button:focus-visible {
+    background-color: var(--brutal-text-color);
+    color: var(--brutal-accent-color);
+    outline: none;
+}
+
+.brutal-button:active {
+    box-shadow: none;
+    transform: translate(4px, 4px);
+}
+
+/* --- Detail window (pop-up): 80 % of the screen width, 75 % of its height, centered. ---------------------- */
+
+.modal-layer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+/* Everything outside the window: a click on it closes the window (it is a link back to the list). */
+.modal-backdrop {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    background-color: rgba(0, 0, 0, 0.55);
+    cursor: default;
+}
+
+.modal {
+    position: relative;                   /* above the backdrop */
+    display: flex;
+    flex-direction: column;
+    width: 80vw;
+    height: 75vh;
+    height: 75dvh;
+    padding: 1.5rem;
+    background-color: var(--brutal-bg-color);
+    border: var(--brutal-border-strong-width) solid var(--brutal-text-color);
+    box-shadow: 8px 8px 0 var(--brutal-text-color);
+}
+
+/* The buttons of the top-right corner of a window: "Close" and, in the creation window, "Create" to its left. */
+.modal-actions {
+    position: absolute;
+    top: 1rem;
+    right: 1rem;
+    display: flex;
+}
+
+.modal-actions > * + * {
+    margin-left: 0.75rem;
+}
+
+.modal-actions .brutal-button {
+    padding: 0.4rem 1rem;
+}
+
+/* name (top-left), then type_data, then competence, on one line; room on the right for "Close". */
+.detail-header {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    padding-right: 7.5rem;
+}
+
+.detail-name {
+    margin: 0 1rem 0 0;
+    font-size: 1.5rem;
+    font-weight: 700;
+    overflow-wrap: break-word;
+    word-break: break-word;
+}
+
+.detail-header .resource-tag + .resource-tag {
+    margin-left: 0.5rem;
+}
+
+.detail-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    margin-top: 1.25rem;
+}
+
+.detail-label {
+    display: block;
+    margin: 0 0 0.5rem;
+    font-size: 0.85rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    overflow-wrap: break-word;            /* narrow screens: wrap instead of widening the column */
+    word-break: break-word;
+}
+
+/* description (2/3 of the width) and process_apply (1/3, a vertical list) side by side. */
+.detail-row {
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 30vh;
+    display: flex;
+}
+
+.detail-description {
+    width: 66.6667%;
+    min-width: 0;
+    padding-right: 1.25rem;
+    overflow-y: auto;
+}
+
+.detail-process-apply {
+    width: 33.3333%;
+    min-width: 0;
+    padding-left: 1.25rem;
+    border-left: var(--brutal-border-width) solid var(--brutal-text-color);
+    overflow-y: auto;
+}
+
+.detail-applications {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.detail-application {
+    padding: 0.25rem 0;
+    overflow-wrap: break-word;
+    word-break: break-word;
+}
+
+.detail-application + .detail-application {
+    border-top: 1px dashed var(--brutal-text-color);
+}
+
+.detail-empty {
+    font-style: italic;
+}
+
+/* Content: below both, as wide as both together, it takes the rest of the window. */
+.detail-content {
+    flex: 1 1 auto;
+    min-height: 8rem;
+    display: flex;
+    flex-direction: column;
+    margin-top: 1.25rem;
+}
+
+.detail-content-text {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 0;
+    margin: 0;
+    padding: 0.75rem;
+    resize: none;
+    font-family: var(--brutal-font-family);
+    font-size: 0.9rem;
+    line-height: 1.4;
+    white-space: pre;
+    overflow: auto;
+    color: var(--brutal-text-color);
+    background-color: #ffffff;
+    border: var(--brutal-border-width) solid var(--brutal-text-color);
+}
+
+.detail-not-found {
+    margin: 1.25rem 0 0;
+}
+
+/* --- Creation window: the detail window as a form. ---------------------------------------------------------- */
+
+.create-form .form-header {
+    align-items: flex-start;
+    padding-right: 14rem;                 /* room for "Create" and "Close" */
+}
+
+.form-field {
+    min-width: 0;
+}
+
+.form-header .form-field + .form-field {
+    margin-left: 1rem;
+}
+
+.form-header .form-field-name {
+    flex: 1 1 auto;
+}
+
+/* Fixed widths: an error message wraps inside its field instead of widening it (and breaking the line). */
+.form-header .form-field-type-data {
+    flex: none;
+    width: 9rem;
+}
+
+.form-header .form-field-competence {
+    flex: none;
+    width: 14rem;
+}
+
+/* In the form the rows keep their height and the whole body scrolls (errors never squeeze a field). */
+.create-form .detail-row {
+    flex: none;
+    max-height: none;
+}
+
+.create-form .detail-description,
+.create-form .detail-process-apply {
+    overflow: visible;
+}
+
+.create-form .detail-content {
+    flex: 1 0 auto;
+}
+
+.form-control {
+    display: block;
+    width: 100%;
+    margin: 0;
+    padding: 0.4rem 0.5rem;
+    font-family: var(--brutal-font-family);
+    font-size: 1rem;
+    color: var(--brutal-text-color);
+    background-color: #ffffff;
+    border: var(--brutal-border-width) solid var(--brutal-text-color);
+    border-radius: 0;
+}
+
+textarea.form-control {
+    resize: vertical;
+}
+
+.form-control:focus {
+    outline: 3px solid var(--brutal-accent-color);
+    outline-offset: 0;
+}
+
+.form-multiple {
+    height: auto;
+}
+
+fieldset.form-field {
+    margin: 0;
+    border: 0;
+    min-width: 0;
+}
+
+fieldset.form-field legend {
+    padding: 0;
+}
+
+.form-sublabel {
+    display: block;
+    margin: 0.35rem 0 0.15rem;
+    font-size: 0.8rem;
+    font-weight: 700;
+}
+
+.form-hint {
+    margin: 0.35rem 0 0.5rem;
+    font-size: 0.8rem;
+}
+
+.form-body {
+    overflow-y: auto;                     /* errors + fields never leave the window */
+}
+
+/* Errors: said in words (not only with colors), next to the field and in a list at the top of the window. */
+.form-control[aria-invalid="true"],
+fieldset[aria-invalid="true"] .form-control {
+    border-color: #b00000;
+    box-shadow: 0 0 0 2px #ffb3b3;
+}
+
+.field-error {
+    margin: 0.35rem 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: #b00000;
+    overflow-wrap: break-word;
+    word-break: break-word;
+}
+
+.form-errors {
+    flex: none;
+    margin: 0 0 1rem;
+    padding: 0.5rem 0.75rem;
+    color: #5c0000;
+    background-color: #ffe5e5;
+    border: var(--brutal-border-width) solid #b00000;
+}
+
+.form-errors-title {
+    margin: 0 0 0.25rem;
+    font-weight: 700;
+}
+
+.form-errors ul {
+    margin: 0;
+    padding-left: 1.25rem;
+}
+
+.form-errors a {
+    color: inherit;
+    font-weight: 700;
+}
+
+.create-form .detail-content-text {
+    resize: none;
 }

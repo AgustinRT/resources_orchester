@@ -13,10 +13,13 @@ from resources_orchester.application.ports.outbound.reference_query_port_out imp
 from resources_orchester.application.ports.outbound.reference_command_port_out import ReferenceCommandPortOut
 
 from resources_orchester.domain.enum.data_use import DataUse
+from resources_orchester.domain.enum.family_resources import FamilyResource
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import AsyncGenerator, List
 
 
+from test.infraestructure.postgres_container_tester import insert_test_application
 from test.infraestructure.utils_tester import create_random_data_resources
 
 @pytest.mark.asyncio
@@ -300,12 +303,45 @@ async def test_delete_data_dictionary_reference_reports_whether_it_existed(refer
 
 
 @pytest.mark.asyncio
+async def test_applications_by_familly_match_location_familly_exactly(session_connect,
+                                                                     application_query_port_out: ApplicationQueryPortOut):
+    """
+    location_application ->> 'familly' = :family (the FamilyResource value): every match, ordered by id. Seed data of
+    init.sql: MS_producer_question ("communication") and MS_listener_question ("datas"); plus one application of this test.
+    """
+    await insert_test_application(session_connect, "test_communication_worker", '{"region": "eu-west-1", "familly": "communication"}')
+
+    communication = await application_query_port_out.get_applications_by_familly(FamilyResource.COMUNICATION)
+
+    assert [a.name for a in communication] == ["MS_producer_question", "test_communication_worker"]
+    assert all(isinstance(a, Application) and a.familly == "communication" for a in communication)
+    assert communication[0].application_id < communication[1].application_id
+    assert [a.name for a in await application_query_port_out.get_applications_by_familly(FamilyResource.DATAS)] == ["MS_listener_question"]
+    assert await application_query_port_out.get_applications_by_familly(FamilyResource.CONTEXT) == []
+
+
+@pytest.mark.asyncio
+async def test_applications_by_familly_only_match_the_exact_value_under_the_key_familly(session_connect,
+                                                                                      application_query_port_out: ApplicationQueryPortOut):
+    await insert_test_application(session_connect, "test_other_key", '{"family": "datas"}')
+    await insert_test_application(session_connect, "test_other_case", '{"familly": "Datas"}')
+    await insert_test_application(session_connect, "test_null_family", '{"familly": null}')
+    await insert_test_application(session_connect, "test_no_location", '{}')
+
+    seed = {FamilyResource.COMUNICATION: ["MS_producer_question"], FamilyResource.DATAS: ["MS_listener_question"]}
+    for family in FamilyResource:
+        found = [a.name for a in await application_query_port_out.get_applications_by_familly(family)]
+        assert found == seed.get(family, []), family
+
+
+@pytest.mark.asyncio
 async def test_application_adapter_returns_domain_models_or_none(application_query_port_out: ApplicationQueryPortOut):
     by_name = await application_query_port_out.get_application_by_name("MS_listener_question")
     all_applications = await application_query_port_out.get_all_applications()
 
     assert isinstance(by_name, Application)
-    assert by_name.location == {"region": "eu-west-1", "group": "question_procesor", "familly": "ms_procesor"}
+    assert by_name.location == {"region": "eu-west-1", "group": "question_procesor", "familly": "datas"}
+    assert by_name.familly == "datas"
     assert [a.name for a in all_applications] == ["MS_listener_question", "MS_producer_question"]
     assert await application_query_port_out.get_application_by_name("unknown_application") is None
     assert await application_query_port_out.get_application(999_999) is None
@@ -332,3 +368,55 @@ async def test_every_kind_of_content_round_trips_through_the_database(reference_
     assert stored.data_use == data_use
     assert found == resource
     assert [type(entry) for entry in found.fields] == [SPEC_FIELD_MODEL[resource_type]] * 2
+
+
+@pytest.mark.asyncio
+async def test_list_data_resources_returns_every_resource_ordered_by_name(reference_command_port_out: ReferenceCommandPortOut,
+                                                                         resource_query_port_out: ResourceQueryPortOut):
+    """The resource list of the web page (database available): every stored resource, as DataResources, by name."""
+    token = uuid.uuid4().hex
+    names = [f"zz_{token}", f"aa_{token}", f"mm_{token}"]
+    for name in names:
+        resource = create_random_data_resources()
+        resource.name, resource.competence, resource.type_data = name, "messaging", "json"
+        await reference_command_port_out.save_data_dictionary_reference(resource)
+
+    listed = await resource_query_port_out.list_data_resources()
+
+    mine = [stored for stored in listed if token in stored.resource.name]
+    assert [stored.resource.name for stored in mine] == sorted(names)
+    assert all(isinstance(stored, StoredDataResource) and (stored.resource.competence, stored.resource.type_data) == ("messaging", "json")
+               for stored in mine)
+    assert [stored.resource.name for stored in listed] == sorted(stored.resource.name for stored in listed)
+
+
+@pytest.mark.asyncio
+async def test_get_data_resource_by_id(reference_command_port_out: ReferenceCommandPortOut,
+                                       resource_query_port_out: ResourceQueryPortOut):
+    resource = create_random_data_resources()
+    resource.competence, resource.type_data = "messaging", "json"
+    stored = await reference_command_port_out.save_data_dictionary_reference(resource)
+
+    found = await resource_query_port_out.get_data_resource(stored.dictionary_id)
+
+    assert found == stored
+    assert await resource_query_port_out.get_data_resource(2**31 - 1) is None
+
+
+@pytest.mark.asyncio
+async def test_get_linked_applications_of_a_resource(reference_command_port_out: ReferenceCommandPortOut,
+                                                     resource_query_port_out: ResourceQueryPortOut,
+                                                     application_query_port_out: ApplicationQueryPortOut):
+    """The applications of link_dict_application (seed data of init.sql), ordered by name; none: []."""
+    linked = await reference_command_port_out.save_data_dictionary_reference(create_random_data_resources())
+    alone = await reference_command_port_out.save_data_dictionary_reference(create_random_data_resources())
+    for name in ("MS_producer_question", "MS_listener_question"):
+        application = await application_query_port_out.get_application_by_name(name)
+        await reference_command_port_out.save_data_reference_application(linked, application)
+
+    applications = await resource_query_port_out.get_linked_applications(linked.dictionary_id)
+
+    assert [a.name for a in applications] == ["MS_listener_question", "MS_producer_question"]
+    assert all(isinstance(a, Application) for a in applications)
+    assert [a.familly for a in applications] == ["datas", "communication"]
+    assert await resource_query_port_out.get_linked_applications(alone.dictionary_id) == []

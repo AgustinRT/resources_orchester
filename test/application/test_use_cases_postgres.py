@@ -9,6 +9,7 @@ from typing import List
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import text
 
 from resources_orchester.application.ports.outbound.application_query_port_out import ApplicationQueryPortOut
 from resources_orchester.application.ports.outbound.event_outbox_port_out import EventOutboxPortOut
@@ -30,6 +31,7 @@ from resources_orchester.domain.model.data_resources import DataResources
 from resources_orchester.domain.model.resource_update import ResourceUpdate
 from resources_orchester.infrastructure.persistence.repositories.outbox_repository import OutboxRepository
 
+from test.infraestructure.postgres_container_tester import insert_test_application
 from test.infraestructure.utils_tester import create_random_data_resources
 
 
@@ -119,11 +121,13 @@ async def test_resource_created_by_the_use_case_can_be_found_by_name(create_mess
                                                                    search_resources: SearchResources, session_connect):
     """Round trip: CreateMessageResource commits the name (and the event in the outbox), SearchResources finds it."""
     token = uuid.uuid4().hex
+    await insert_test_application(session_connect, f"test_communication_{token}", '{"familly": "communication"}')
     payload = MessagesRequestDTO(
         name=f"question_asked_{token}",
         type="messaging",
         type_data="json",
         description=["es_ES pregunta emitida", "en_US question emitted"],
+        process_apply_add=["communication"],
         resource=[DataField(name="question_id", type="uuid", description=["identificador"], validations=["mandatory"]).model_dump()],
     )
 
@@ -144,16 +148,66 @@ async def test_resource_created_by_the_use_case_can_be_found_by_name(create_mess
 @pytest.mark.asyncio
 async def test_failed_creation_leaves_neither_resource_nor_event(create_message_resource: CreateMessageResource,
                                                                  search_resources: SearchResources, session_connect,
-                                                                 application_query_port_out: ApplicationQueryPortOut, monkeypatch):
+                                                                 application_query_port_out: ApplicationQueryPortOut):
     """Everything happens in one unit of work: if it fails before the commit, nothing remains."""
-    async def unknown_application(name):
-        return None
-    monkeypatch.setattr(application_query_port_out, "get_application_by_name", unknown_application)
-
+    name = f"orphan_{uuid.uuid4().hex}"
     with pytest.raises(NotFoundException):
         await create_message_resource.create_message_resource(
-            MessagesRequestDTO(name=f"orphan_{uuid.uuid4().hex}", type="messaging", type_data="json", description=["d"]))
+            MessagesRequestDTO(name=name, type="messaging", type_data="json", description=["d"],
+                               process_apply_add=["context"]))
 
+    assert await _pending_events(session_connect) == []
+    assert await search_resources.search_resources_by_name(name) == []
+
+
+async def _linked_applications(session_connect, resource_name: str) -> List[str]:
+    """Names of the applications linked (link_dict_application) to the resources with that name."""
+    rows = await session_connect.execute(text(
+        "SELECT ra.name_application FROM link_dict_application l "
+        "JOIN data_dict_registry d ON d.dictionary_id = l.dictionary_id "
+        "JOIN registry_applications ra ON ra.application_id = l.application_id "
+        "WHERE d.name_data = :name ORDER BY ra.name_application"), {"name": resource_name})
+    return list(rows.scalars().all())
+
+
+@pytest.mark.asyncio
+async def test_a_resource_is_linked_to_every_application_of_its_process_apply_entries(
+        create_message_resource: CreateMessageResource, search_resources: SearchResources, session_connect):
+    """
+    One link per application found, with the seed data of init.sql (MS_producer_question: "communication",
+    MS_listener_question: "datas") plus a second "communication" application of this test: "communication" finds two
+    applications, "datas" one, "context" none (skipped) and a repeated entry adds nothing. One resource row and one event.
+    """
+    second_communication = f"test_communication_worker_{uuid.uuid4().hex[:8]}"
+    await insert_test_application(session_connect, second_communication, '{"familly": "communication"}')
+    name = f"multi_{uuid.uuid4().hex}"
+    await create_message_resource.create_message_resource(MessagesRequestDTO(
+        name=name, type="messaging", type_data="json", description=["es_ES d"],
+        process_apply_add=["communication", "context", "datas", "communication"]))
+
+    assert await _linked_applications(session_connect, name) == sorted(
+        ["MS_listener_question", "MS_producer_question", second_communication])
+    assert [r.name for r in await search_resources.search_resources_by_name(name)] == [name]
+    assert [e.resource.name for e in await _pending_events(session_connect)] == [name]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("process_apply_add", [None, [], ["context"], ["context", "context"]],
+                         ids=["absent", "empty", "no-application", "repeated-no-application"])
+async def test_a_resource_without_valid_applications_is_not_created(create_message_resource: CreateMessageResource,
+                                                                    search_resources: SearchResources, session_connect,
+                                                                    process_apply_add):
+    """
+    No entry finds an application (no seed application of init.sql has the familly "context"): no resource, no link,
+    no event.
+    """
+    name = f"unlinked_{uuid.uuid4().hex}"
+    with pytest.raises(NotFoundException, match="process_apply_add"):
+        await create_message_resource.create_message_resource(MessagesRequestDTO(
+            name=name, type="messaging", type_data="json", description=["es_ES d"], process_apply_add=process_apply_add))
+
+    assert await search_resources.search_resources_by_name(name) == []
+    assert await _linked_applications(session_connect, name) == []
     assert await _pending_events(session_connect) == []
 
 
